@@ -2,7 +2,7 @@
   "description": "Metadata registry for interior design reference images used by CLIP + FAISS similarity search. Place JPG/JPEG/PNG/WEBP reference images in this directory and optionally describe them in the 'items' map keyed by filename. Then call POST /api/similarity/reindex.",
   "items": {
     "originals/Bedrooms/images (1).jpg": {
-      "id": "ref_d27a1fe4bd56485e",
+      "id": "ref_231e4976c329476d",
       "title": "Bedroom \u2013 Images (1)",
       "room_type": "bedroom",
       "room_category": "Bedroom",
@@ -15,7 +15,7 @@
       ]
     },
     "originals/Bedrooms/images (2).jpg": {
-      "id": "ref_6fd3b362ed5b47b4",
+      "id": "ref_5b6351c0fd0442fa",
       "title": "Bedroom \u2013 Images (2)",
       "room_type": "bedroom",
       "room_category": "Bedroom",
@@ -28,7 +28,7 @@
       ]
     },
     "originals/Bedrooms/images (3).jpg": {
-      "id": "ref_5dc21c27ee964d3b",
+      "id": "ref_eb369f07de124749",
       "title": "Bedroom \u2013 Images (3)",
       "room_type": "bedroom",
       "room_category": "Bedroom",
@@ -41,7 +41,7 @@
       ]
     },
     "originals/Bedrooms/images (4).jpg": {
-      "id": "ref_47a24afb1fbf4800",
+      "id": "ref_8f9705c61ef94b2e",
       "title": "Bedroom \u2013 Images (4)",
       "room_type": "bedroom",
       "room_category": "Bedroom",
@@ -54,7 +54,7 @@
       ]
     },
     "originals/Bedrooms/images (5).jpg": {
-      "id": "ref_b7cfc0c669714cdc",
+      "id": "ref_e53cace9034349bc",
       "title": "Bedroom \u2013 Images (5)",
       "room_type": "bedroom",
       "room_category": "Bedroom",
@@ -67,7 +67,7 @@
       ]
     },
     "originals/Bedrooms/images.jpg": {
-      "id": "ref_059d3fa8eacb4381",
+      "id": "ref_0dc0e29e8bba4e0a",
       "title": "Bedroom \u2013 Images",
       "room_type": "bedroom",
       "room_category": "Bedroom",
@@ -80,7 +80,7 @@
       ]
     },
     "originals/Bedrooms/istockphoto-1473668221-612x612.jpg": {
-      "id": "ref_a3d024b3ecd14eba",
+      "id": "ref_eca16cc9a8384488",
       "title": "Bedroom \u2013 Istockphoto 1473668221 612X612",
       "room_type": "bedroom",
       "room_category": "Bedroom",
@@ -93,7 +93,7 @@
       ]
     },
     "originals/Kitchen/images (10).jpg": {
-      "id": "ref_c04c0ee2499941ec",
+      "id": "ref_26a6dccbda134c2b",
       "title": "Kitchen \u2013 Images (10)",
       "room_type": "kitchen",
       "room_category": "Kitchen",
@@ -106,7 +106,7 @@
       ]
     },
     "originals/Kitchen/images (11).jpg": {
-      "id": "ref_7f7529b0b7f54c3b",
+      "id": "ref_90e97e336feb4855",
       "title": "Kitchen \u2013 Images (11)",
       "room_type": "kitchen",
       "room_category": "Kitchen",
@@ -119,7 +119,7 @@
       ]
     },
     "originals/Kitchen/images (12).jpg": {
-      "id": "ref_bce2d1529fbe44ce",
+      "id": "ref_dc07e60af15043a6",
       "title": "Kitchen \u2013 Images (12)",
       "room_type": "kitchen",
       "room_category": "Kitchen",
@@ -132,7 +132,7 @@
       ]
     },
     "originals/Kitchen/images (9).jpg": {
-      "id": "ref_fbcd461efe114ce7",
+      "id": "ref_842c87a4f9454644",
       "title": "Kitchen \u2013 Images (9)",
       "room_type": "kitchen",
       "room_category": "Kitchen",
@@ -145,7 +145,7 @@
       ]
     },
     "originals/Living rooms/images (14).jpg": {
-      "id": "ref_c2bcdd54d60541df",
+      "id": "ref_a0bb6b8bb9c0490d",
       "title": "Living Room \u2013 Images (14)",
       "room_type": "living room",
       "room_category": "Living Room",
@@ -158,7 +158,7 @@
       ]
     },
     "originals/Living rooms/images (15).jpg": {
-      "id": "ref_9b0eb7bdc22c42ad",
+      "id": "ref_ad6add1061144a51",
       "title": "Living Room \u2013 Images (15)",
       "room_type": "living room",
       "room_category": "Living Room",
@@ -171,7 +171,7 @@
       ]
     },
     "originals/Living rooms/images (16).jpg": {
-      "id": "ref_fad924f083ee4763",
+      "id": "ref_9ee7e4a8a1cf4abe",
       "title": "Living Room \u2013 Images (16)",
       "room_type": "living room",
       "room_category": "Living Room",
@@ -184,7 +184,7 @@
       ]
     },
     "originals/Living rooms/images (6).jpg": {
-      "id": "ref_5d6da3cdb8ac4855",
+      "id": "ref_6e285aa64c6b45fb",
       "title": "Living Room \u2013 Images (6)",
       "room_type": "living room",
       "room_category": "Living Room",
@@ -197,7 +197,7 @@
       ]
     },
     "originals/Living rooms/images (7).jpg": {
-      "id": "ref_544e455202dc486b",
+      "id": "ref_10a81c20bbc44f88",
       "title": "Living Room \u2013 Images (7)",
       "room_type": "living room",
       "room_category": "Living Room",
@@ -210,7 +210,7 @@
       ]
     },
     "originals/Living rooms/images (8).jpg": {
-      "id": "ref_40b51689ad2742f4",
+      "id": "ref_bdc32d686e1b4281",
       "title": "Living Room \u2013 Images (8)",
       "room_type": "living room",
       "room_category": "Living Room",
@@ -223,7 +223,7 @@
       ]
     },
     "originals/Living rooms/istockphoto-1154831581-612x612.jpg": {
-      "id": "ref_8d1dbdf91f25491a",
+      "id": "ref_0cfe2c0cc2a948ce",
       "title": "Living Room \u2013 Istockphoto 1154831581 612X612",
       "room_type": "living room",
       "room_category": "Living Room",
@@ -236,7 +236,7 @@
       ]
     },
     "originals/Study room/abandoned-study-room-stockcake.jpg": {
-      "id": "ref_51357630b6594345",
+      "id": "ref_bda1fdda43784dab",
       "title": "Study Room \u2013 Abandoned Study Room Stockcake",
       "room_type": "study room",
       "room_category": "Study Room",
@@ -249,7 +249,7 @@
       ]
     },
     "originals/Study room/images (13).jpg": {
-      "id": "ref_db3661b400a4424b",
+      "id": "ref_572c96f4c3214070",
       "title": "Study Room \u2013 Images (13)",
       "room_type": "study room",
       "room_category": "Study Room",
@@ -262,7 +262,7 @@
       ]
     },
     "originals/Study room/images (17).jpg": {
-      "id": "ref_6eddb5a7fc214e0c",
+      "id": "ref_bfe59634121944ac",
       "title": "Study Room \u2013 Images (17)",
       "room_type": "study room",
       "room_category": "Study Room",
@@ -275,7 +275,7 @@
       ]
     },
     "originals/Study room/images (18).jpg": {
-      "id": "ref_535a0ba44aa24f0e",
+      "id": "ref_9f6f5aaa73914ed3",
       "title": "Study Room \u2013 Images (18)",
       "room_type": "study room",
       "room_category": "Study Room",
@@ -288,7 +288,7 @@
       ]
     },
     "originals/Study room/images (19).jpg": {
-      "id": "ref_5eacf89af15e43e1",
+      "id": "ref_9b497929dc8a4563",
       "title": "Study Room \u2013 Images (19)",
       "room_type": "study room",
       "room_category": "Study Room",
@@ -301,7 +301,7 @@
       ]
     },
     "originals/Study room/images (20).jpg": {
-      "id": "ref_bc9aa7e1c0fd4083",
+      "id": "ref_9f8b73baac714ed3",
       "title": "Study Room \u2013 Images (20)",
       "room_type": "study room",
       "room_category": "Study Room",

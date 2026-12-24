@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from groq import (
     APIConnectionError,
@@ -17,17 +17,32 @@ from groq import (
 from pydantic import ValidationError
 
 from app.config.settings import get_settings
+from app.schemas.budget_schema import BudgetEvaluationResult
 from app.schemas.recommendation_schema import (
     DesignRecommendationsResult,
     RecommendationRequest,
 )
+from app.services.cost_estimation_service import (
+    build_budget_prompt_constraints,
+    estimate_renovation_budget,
+    parse_budget_inr,
+)
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.logger import get_logger
+from app.utils.tls import inject_system_truststore
 
 logger = get_logger(__name__)
 
-RECOMMENDATION_SYSTEM_PROMPT = """You are a senior interior designer.
-Using the provided room analysis, dimensions, style, preferred colours, furniture preferences, budget, and instructions, produce practical, cohesive, budget-aware interior design recommendations.
+RECOMMENDATION_SYSTEM_PROMPT = """You are a senior Indian interior designer specializing in realistic, budget-based room renovations.
+Using the user's MANUALLY entered room dimensions, floor area, wall area, INR renovation budget, budget tier, cost-estimation breakdown, style, colour preferences, furniture preferences, and vision analysis, produce practical, cohesive, budget-compliant interior design recommendations.
+
+Mandatory budget & sizing rules:
+- Size and place every furniture piece to fit the manually entered room dimensions comfortably with clear walkways.
+- Prioritize affordable, practical Indian-market materials when the budget is limited (emulsion/distemper paint, laminate/engineered wood, LED panels, cotton/linen curtains, woven rugs).
+- Cover bed/sofa/furniture, wardrobes/storage, flooring, wall paint/treatments, ceiling treatment, lighting, curtains/furnishings, and minimal decor.
+- Explicitly avoid expensive materials (Italian marble, solid teak veneer, ornate false ceilings, designer chandeliers) and unnecessary furniture on ultra_budget or economy tiers.
+- If budget_validation_status is 'revised_to_fit' or 'insufficient_budget', clearly prioritize essential items first and suggest phased upgrades.
+- All estimated_budget_note values must be realistic approximate INR ranges matching the budget tier (never invent exact supplier quotes or brand URLs).
 
 Return ONLY valid JSON matching this exact schema (all keys required):
 {
@@ -42,8 +57,6 @@ Return ONLY valid JSON matching this exact schema (all keys required):
   "space_utilization": ["string"],
   "budget_breakdown_notes": "string"
 }
-
-Do not mention fake brand URLs or unverified store prices; give realistic approximate budget notes.
 """
 
 
@@ -67,18 +80,31 @@ def _extract_json_object(raw_text: str) -> Dict[str, Any]:
     return parsed
 
 
-def _build_user_prompt(payload: RecommendationRequest) -> str:
-    dimensions_str = "Not specified"
-    if payload.dimensions:
-        parts = []
-        if payload.dimensions.length is not None:
-            parts.append(f"length={payload.dimensions.length} {payload.dimensions.unit}")
-        if payload.dimensions.width is not None:
-            parts.append(f"width={payload.dimensions.width} {payload.dimensions.unit}")
-        if payload.dimensions.height is not None:
-            parts.append(f"height={payload.dimensions.height} {payload.dimensions.unit}")
-        if parts:
-            dimensions_str = ", ".join(parts)
+def _build_user_prompt(
+    payload: RecommendationRequest,
+    budget_inr: Optional[float] = None,
+    budget_evaluation: Optional[BudgetEvaluationResult] = None,
+) -> str:
+    dimensions_str = (
+        payload.dimensions.format_summary() if payload.dimensions else "Not specified"
+    )
+    budget_display = (
+        f"Rs. {budget_inr:,.0f} INR" if budget_inr is not None else (payload.budget or "Not specified")
+    )
+    constraints_str = build_budget_prompt_constraints(
+        budget_inr=budget_inr,
+        evaluation=budget_evaluation,
+        dimensions=payload.dimensions,
+    )
+    cost_summary = "Not computed (no numeric INR budget or manual dimensions provided)."
+    if budget_evaluation is not None:
+        lines = [
+            f"- {item.category}: {item.item} (~Rs. {item.estimated_cost_inr:,.0f})"
+            for item in budget_evaluation.item_breakdown
+        ]
+        if budget_evaluation.revision_notes:
+            lines.append("Revisions applied: " + " | ".join(budget_evaluation.revision_notes))
+        cost_summary = "\n".join(lines)
 
     analysis_json = (
         payload.room_analysis.model_dump_json(indent=2)
@@ -88,14 +114,16 @@ def _build_user_prompt(payload: RecommendationRequest) -> str:
 
     return (
         f"Room Type: {payload.room_type}\n"
-        f"Dimensions: {dimensions_str}\n"
+        f"Manual Dimensions: {dimensions_str}\n"
         f"Desired Design Style: {payload.design_style}\n"
         f"Preferred Colours: {', '.join(payload.preferred_colours) if payload.preferred_colours else 'No preference'}\n"
         f"Furniture Preferences: {', '.join(payload.furniture_preferences) if payload.furniture_preferences else 'No preference'}\n"
-        f"Budget: {payload.budget}\n"
+        f"Renovation Budget: {budget_display}\n"
+        f"Budget Constraints & Material Guidance: {constraints_str or 'Use practical, cost-conscious materials.'}\n"
         f"Additional Instructions: {payload.additional_instructions or 'None'}\n\n"
+        f"Approximate INR Cost Breakdown (stay within these limits):\n{cost_summary}\n\n"
         f"Existing Room Analysis (from vision model):\n{analysis_json}\n\n"
-        "Generate the structured interior design recommendations JSON now."
+        "Generate the structured budget-compliant interior design recommendations JSON now."
     )
 
 
@@ -109,12 +137,7 @@ class GroqLLMService:
                 "Groq LLM is not configured. Set the GROQ_API_KEY environment variable.",
                 error_code="GROQ_API_KEY_MISSING",
             )
-        try:
-            import truststore
-
-            truststore.inject_into_ssl()
-        except Exception:
-            pass
+        inject_system_truststore()
         return Groq(
             api_key=settings.groq_api_key.strip(),
             timeout=float(settings.groq_timeout_seconds),
@@ -123,12 +146,31 @@ class GroqLLMService:
     def generate_recommendations(
         self,
         payload: RecommendationRequest,
-    ) -> tuple[DesignRecommendationsResult, str]:
-        """Generate and validate structured interior design recommendations."""
+    ) -> tuple[DesignRecommendationsResult, str, Optional[BudgetEvaluationResult], Optional[float]]:
+        """Generate and validate structured budget-based interior design recommendations."""
         settings = get_settings()
         client = self._get_client()
         model = settings.groq_llm_model
-        user_prompt = _build_user_prompt(payload)
+
+        resolved_budget_inr = payload.budget_inr
+        if resolved_budget_inr is None and payload.budget:
+            resolved_budget_inr = parse_budget_inr(payload.budget)
+
+        budget_evaluation: Optional[BudgetEvaluationResult] = None
+        if resolved_budget_inr is not None and payload.dimensions is not None:
+            budget_evaluation = estimate_renovation_budget(
+                room_type=payload.room_type,
+                dimensions=payload.dimensions,
+                budget_inr=resolved_budget_inr,
+                include_flooring_replacement=payload.include_flooring_replacement,
+                include_wardrobe_or_storage=payload.include_wardrobe_or_storage,
+            )
+
+        user_prompt = _build_user_prompt(
+            payload,
+            budget_inr=resolved_budget_inr,
+            budget_evaluation=budget_evaluation,
+        )
 
         logger.info(
             "Calling Groq LLM model=%s for room_type='%s' style='%s'",
@@ -211,7 +253,7 @@ class GroqLLMService:
                 error_code="GROQ_INVALID_RESPONSE",
             ) from exc
 
-        return result, model
+        return result, model, budget_evaluation, resolved_budget_inr
 
 
 groq_llm_service = GroqLLMService()

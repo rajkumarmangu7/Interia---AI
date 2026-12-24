@@ -11,6 +11,7 @@ from app.schemas.image_generation_schema import (
     ImageGenerationStatusResponse,
 )
 from app.services.auth_service import get_current_user
+from app.services.cost_estimation_service import determine_budget_tier
 from app.services.design_service import get_owned_uploaded_image
 from app.services.image_generation_service import image_generation_service
 from app.utils.file_handler import build_media_url, resolve_stored_file
@@ -52,6 +53,13 @@ async def generate_room_image(
         mime_type=image_doc.get("mime_type", "image/jpeg"),
         payload=payload,
     )
+    budget_tier = None
+    if payload.budget_evaluation is not None:
+        budget_tier = payload.budget_evaluation.budget_tier
+    elif payload.budget_inr is not None:
+        area = payload.dimensions.floor_area_sqft if payload.dimensions else 120.0
+        budget_tier = determine_budget_tier(payload.budget_inr, area)
+
     return ImageGenerationResponse(
         source_image_id=payload.image_id,
         provider=provider,
@@ -59,4 +67,6 @@ async def generate_room_image(
         generated_filename=stored_filename,
         relative_path=relative_path,
         generated_image_url=build_media_url(relative_path),
+        budget_inr=payload.budget_inr,
+        budget_tier=budget_tier,
     )

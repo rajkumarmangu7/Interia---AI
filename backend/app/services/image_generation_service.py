@@ -27,9 +27,14 @@ from app.schemas.image_generation_schema import (
     ImageGenerationRequest,
     ImageGenerationStatusResponse,
 )
+from app.services.cost_estimation_service import (
+    build_budget_prompt_constraints,
+    determine_budget_tier,
+)
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.file_handler import save_generated_image
 from app.utils.logger import get_logger
+from app.utils.tls import inject_system_truststore as _inject_system_truststore
 
 logger = get_logger(__name__)
 
@@ -42,22 +47,20 @@ MAX_INPUT_IMAGE_DIMENSION = 511
 _ACCOUNT_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 
 
-def _inject_system_truststore() -> None:
-    """Use OS root CA certificates (e.g., Windows) without disabling TLS verification."""
-    try:
-        import truststore
-
-        truststore.inject_into_ssl()
-    except Exception:
-        pass
-
-
 def build_redesign_prompt(payload: ImageGenerationRequest) -> str:
-    """Compose a detailed interior redesign prompt from user preferences and LLM recommendations."""
+    """Compose a budget-aware, dimension-aware interior redesign prompt for Cloudflare FLUX.2."""
     parts: List[str] = [
         f"Photorealistic {payload.design_style} interior redesign of this {payload.room_type},",
         "preserving the exact room architecture, doors, windows, room dimensions, layout, and perspective.",
     ]
+
+    budget_constraints = build_budget_prompt_constraints(
+        budget_inr=payload.budget_inr,
+        evaluation=payload.budget_evaluation,
+        dimensions=payload.dimensions,
+    )
+    if budget_constraints:
+        parts.append(budget_constraints)
 
     if payload.preferred_colours:
         parts.append(f"Color palette: {', '.join(payload.preferred_colours)}.")
@@ -69,7 +72,7 @@ def build_redesign_prompt(payload: ImageGenerationRequest) -> str:
             parts.append(f"Walls: {wall_desc}.")
         if rec.furniture:
             furn_desc = ", ".join(f.item for f in rec.furniture[:5])
-            parts.append(f"Furniture featuring: {furn_desc}.")
+            parts.append(f"Practical furniture sized for the room: {furn_desc}.")
         if rec.lighting:
             light_desc = ", ".join(item.item for item in rec.lighting[:3])
             parts.append(f"Lighting: {light_desc}.")
@@ -86,10 +89,23 @@ def build_redesign_prompt(payload: ImageGenerationRequest) -> str:
     if payload.custom_prompt:
         parts.append(payload.custom_prompt.strip())
 
-    if payload.negative_prompt:
-        parts.append(f"Avoid: {payload.negative_prompt.strip()}.")
+    # Explicitly exclude luxury cues on low-budget requests
+    effective_tier = None
+    if payload.budget_evaluation is not None:
+        effective_tier = payload.budget_evaluation.budget_tier
+    elif payload.budget_inr is not None:
+        area = payload.dimensions.floor_area_sqft if payload.dimensions else 120.0
+        effective_tier = determine_budget_tier(payload.budget_inr, area)
 
-    parts.append("Natural balanced lighting, sharp realistic textures, architectural photography.")
+    neg_parts = []
+    if payload.negative_prompt:
+        neg_parts.append(payload.negative_prompt.strip())
+    if effective_tier in ("ultra_budget", "economy"):
+        neg_parts.append("luxury Italian marble, crystal chandelier, ornate false ceiling, expensive designer furniture")
+    if neg_parts:
+        parts.append(f"Avoid: {', '.join(neg_parts)}.")
+
+    parts.append("Natural balanced lighting, realistic textures, ordinary Indian home proportions.")
     return " ".join(parts)
 
 

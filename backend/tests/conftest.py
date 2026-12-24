@@ -73,22 +73,31 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
 
 
-@pytest.fixture()
-def test_db():
-    """Connect to a unique temporary MongoDB database and drop it after the test."""
-    uri = os.environ.get("TEST_MONGODB_URI", "mongodb://localhost:27017")
-    db_name = f"interia_test_{uuid.uuid4().hex[:12]}"
-    client = MongoClient(uri, serverSelectionTimeoutMS=5000, tz_aware=True)
+@pytest.fixture(scope="session")
+def mongo_test_client():
+    """Reuse a single MongoClient across the test session to avoid Atlas TLS churn."""
+    uri = os.environ.get("TEST_MONGODB_URI") or get_settings().mongodb_uri
+    client = MongoClient(uri, serverSelectionTimeoutMS=15000, connectTimeoutMS=15000, tz_aware=True)
     client.admin.command("ping")
-    db = client[db_name]
-    mongo_manager.set_database(db, client=client)
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+@pytest.fixture()
+def test_db(mongo_test_client: MongoClient):
+    """Create a unique temporary MongoDB database per test and drop it after."""
+    db_name = f"interia_test_{uuid.uuid4().hex[:12]}"
+    db = mongo_test_client[db_name]
+    mongo_manager.set_database(db, client=mongo_test_client)
     mongo_manager.ensure_indexes()
 
     try:
         yield db
     finally:
-        client.drop_database(db_name)
-        mongo_manager.disconnect()
+        mongo_test_client.drop_database(db_name)
+        mongo_manager.set_database(None, client=None)
 
 
 @pytest.fixture()

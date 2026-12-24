@@ -9,6 +9,7 @@ from PIL import Image
 from app.config.settings import get_settings
 from app.utils.exceptions import ExternalServiceError
 from app.utils.logger import get_logger
+from app.utils.tls import inject_system_truststore
 
 logger = get_logger(__name__)
 
@@ -43,12 +44,7 @@ class CLIPService:
 
         try:
             # Use OS certificate store (e.g. Windows Root CA) without disabling TLS verification
-            try:
-                import truststore
-
-                truststore.inject_into_ssl()
-            except Exception:
-                pass
+            inject_system_truststore()
 
             from transformers import CLIPModel, CLIPProcessor
 

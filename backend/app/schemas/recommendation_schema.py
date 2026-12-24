@@ -2,22 +2,14 @@
 
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.analysis_schema import RoomAnalysisResult
-
-
-class RoomDimensions(BaseModel):
-    """Optional room dimensions."""
-
-    length: Optional[float] = Field(default=None, gt=0, le=500)
-    width: Optional[float] = Field(default=None, gt=0, le=500)
-    height: Optional[float] = Field(default=None, gt=0, le=100)
-    unit: str = Field(default="ft", pattern="^(ft|m)$")
+from app.schemas.budget_schema import BudgetEvaluationResult, RoomDimensions
 
 
 class RecommendationRequest(BaseModel):
-    """Input for generating structured interior design recommendations."""
+    """Input for generating budget-based structured interior design recommendations."""
 
     image_id: Optional[str] = Field(
         default=None,
@@ -28,12 +20,40 @@ class RecommendationRequest(BaseModel):
         description="Structured room analysis from Groq Vision.",
     )
     room_type: str = Field(..., min_length=2, max_length=80)
-    dimensions: Optional[RoomDimensions] = None
+    dimensions: Optional[RoomDimensions] = Field(
+        default=None,
+        description="Manually entered room dimensions (never auto-estimated from images).",
+    )
     design_style: str = Field(..., min_length=2, max_length=80)
     preferred_colours: List[str] = Field(default_factory=list, max_length=15)
     furniture_preferences: List[str] = Field(default_factory=list, max_length=20)
-    budget: str = Field(..., min_length=1, max_length=100)
+    budget_inr: Optional[float] = Field(
+        default=None,
+        gt=0,
+        le=50_000_000,
+        description="Manual renovation budget in Indian Rupees (INR).",
+    )
+    budget: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Legacy text budget (e.g., '₹80,000' or '1.5 lakh'); prefer budget_inr.",
+    )
+    include_flooring_replacement: bool = Field(
+        default=False,
+        description="Whether user wants flooring replacement included in cost estimation.",
+    )
+    include_wardrobe_or_storage: bool = Field(
+        default=True,
+        description="Whether wardrobe/storage furniture should be included in cost estimation.",
+    )
     additional_instructions: Optional[str] = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def require_budget(self) -> "RecommendationRequest":
+        if self.budget_inr is None and not (self.budget and self.budget.strip()):
+            raise ValueError("Provide either 'budget_inr' (numeric INR) or 'budget' (text).")
+        return self
 
 
 class ColorSuggestion(BaseModel):
@@ -71,9 +91,12 @@ class DesignRecommendationsResult(BaseModel):
 
 
 class RecommendationResponse(BaseModel):
-    """API response wrapping Groq LLM recommendations."""
+    """API response wrapping Groq LLM recommendations and INR budget evaluation."""
 
     model: str
     room_type: str
     design_style: str
+    room_area_sqft: Optional[float] = None
+    budget_inr: Optional[float] = None
+    budget_evaluation: Optional[BudgetEvaluationResult] = None
     recommendations: DesignRecommendationsResult

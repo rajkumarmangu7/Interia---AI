@@ -22,6 +22,7 @@ from app.schemas.analysis_schema import RoomAnalysisResult
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.file_handler import image_file_to_data_url
 from app.utils.logger import get_logger
+from app.utils.tls import inject_system_truststore as _inject_system_truststore
 
 logger = get_logger(__name__)
 
@@ -72,16 +73,6 @@ def _extract_json_object(raw_text: str) -> Dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError("Expected JSON object at root level.")
     return parsed
-
-
-def _inject_system_truststore() -> None:
-    """Use OS root CA certificates (e.g., Windows) without disabling TLS verification."""
-    try:
-        import truststore
-
-        truststore.inject_into_ssl()
-    except Exception:
-        pass
 
 
 def _extract_provider_error_summary(exc: APIError) -> tuple[Optional[int], Optional[str], str]:
