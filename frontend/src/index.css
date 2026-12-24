@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --color-stone-canvas: #E1E0DD;
+  --color-stone-soft: #EAE9E6;
+  --color-stone-card: #F3F2EF;
+  --color-stone-line: #C7C5C0;
+  --color-charcoal-ink: #343434;
+  --color-charcoal-deep: #242423;
+  --color-stone-muted: #706F6C;
+  --color-stone-subtle: #9A9894;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #E1E0DD;
+    color: #2F2F2E;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Signature Roomie Vertical Rail Typography */
+.vertical-rail-label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+/* Subtle architectural scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #E1E0DD;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #B8B6B1;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8D8B86;
+}
