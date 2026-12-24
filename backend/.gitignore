@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Uploaded & Generated Runtime Files
+uploads/*
+!uploads/.gitkeep
+!uploads/generated/
+uploads/generated/*
+!uploads/generated/.gitkeep
+
+# FAISS Runtime Index Files
+faiss_index/*
+!faiss_index/.gitkeep
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE / OS
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db

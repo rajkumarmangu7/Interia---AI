@@ -1,0 +1,2394 @@
+{
+  "info": {
+    "_postman_id": "9a5a23be-787e-4722-bcd8-aa22890972f5",
+    "name": "Interia AI \u2013 Backend API Testing",
+    "description": "Complete Postman collection for testing the Interia AI FastAPI backend without Swagger UI. Includes all 22 implemented REST endpoints plus negative, validation, authentication, and ownership verification tests. Swagger (/docs), ReDoc (/redoc), and /openapi.json are disabled.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "description": "Verify server status, MongoDB connectivity, AI provider readiness, and confirm Swagger/ReDoc/OpenAPI JSON are disabled.",
+      "item": [
+        {
+          "name": "Root Status (GET /)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": []
+            },
+            "description": "Basic service metadata. Must NOT advertise a /docs Swagger link.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Service metadata returned\", () => {",
+                  "  pm.expect(json).to.have.property(\"service\");",
+                  "  pm.expect(json).to.have.property(\"version\");",
+                  "  pm.expect(json.status).to.eql(\"running\");",
+                  "  pm.expect(json).to.not.have.property(\"docs\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health Check (GET /health)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Checks live MongoDB connectivity and whether Groq / image-generation credentials are configured (never exposes secret values).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Database is connected\", () => {",
+                  "  pm.expect(json.status).to.eql(\"healthy\");",
+                  "  pm.expect(json.database).to.eql(\"connected\");",
+                  "});",
+                  "pm.test(\"Provider flags present without leaking secrets\", () => {",
+                  "  pm.expect(json).to.have.property(\"groq_configured\");",
+                  "  pm.expect(json).to.have.property(\"image_gen_provider\");",
+                  "  pm.expect(json).to.have.property(\"image_gen_configured\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Swagger Disabled (GET /docs)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/docs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "docs"
+              ]
+            },
+            "description": "Negative check: Swagger UI must be disabled and return 404.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Swagger /docs is disabled (404)\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify ReDoc Disabled (GET /redoc)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/redoc",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "redoc"
+              ]
+            },
+            "description": "Negative check: ReDoc must be disabled and return 404.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"ReDoc /redoc is disabled (404)\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify OpenAPI JSON Disabled (GET /openapi.json)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/openapi.json",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "openapi.json"
+              ]
+            },
+            "description": "Negative check: OpenAPI schema JSON must be disabled and return 404.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"OpenAPI /openapi.json is disabled (404)\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Authentication",
+      "description": "JWT registration, login, token capture, validation, negative auth checks, and logout revocation. Set `test_password` (min 8 chars, upper + lower + digit) in your local Postman environment before sending.",
+      "item": [
+        {
+          "name": "Register User (POST /api/auth/register)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Creates a new user with bcrypt-hashed password in MongoDB `users` collection and returns a JWT access token.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"{{test_full_name}}\",\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201 Created\", () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Auth token and user payload returned\", () => {",
+                  "  pm.expect(json).to.have.property(\"access_token\");",
+                  "  pm.expect(json.token_type).to.eql(\"bearer\");",
+                  "  pm.expect(json).to.have.property(\"expires_in\");",
+                  "  pm.expect(json).to.have.property(\"expires_at\");",
+                  "  pm.expect(json.user).to.have.property(\"id\");",
+                  "  pm.expect(json.user).to.not.have.property(\"password_hash\");",
+                  "  pm.expect(json.user).to.not.have.property(\"password\");",
+                  "});",
+                  "if (json.access_token) {",
+                  "  pm.collectionVariables.set(\"access_token\", json.access_token);",
+                  "  pm.environment.set(\"access_token\", json.access_token);",
+                  "}",
+                  "if (json.user && json.user.id) {",
+                  "  pm.environment.set(\"user_id\", json.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login User (POST /api/auth/login)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Authenticates an existing user and automatically stores `access_token` (collection + environment) and `user_id`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"JWT access token issued\", () => {",
+                  "  pm.expect(json.access_token).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(json.token_type).to.eql(\"bearer\");",
+                  "  pm.expect(json.user).to.have.property(\"id\");",
+                  "  pm.expect(json.user).to.not.have.property(\"password_hash\");",
+                  "});",
+                  "if (json.access_token) {",
+                  "  pm.collectionVariables.set(\"access_token\", json.access_token);",
+                  "  pm.environment.set(\"access_token\", json.access_token);",
+                  "}",
+                  "if (json.user && json.user.id) {",
+                  "  pm.environment.set(\"user_id\", json.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Current Authenticated User (GET /api/auth/me)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Protected endpoint returning the authenticated user from the Bearer JWT.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"User fields present without password\", () => {",
+                  "  pm.expect(json).to.have.property(\"id\");",
+                  "  pm.expect(json).to.have.property(\"email\");",
+                  "  pm.expect(json).to.have.property(\"full_name\");",
+                  "  pm.expect(json).to.not.have.property(\"password_hash\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Duplicate Email Registration (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Verifies duplicate email addresses are rejected with HTTP 409.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"{{test_full_name}}\",\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 409 Conflict\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Error code is EMAIL_ALREADY_REGISTERED\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"EMAIL_ALREADY_REGISTERED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Invalid Registration Data (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Tests email and password strength validation.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"A\",\n  \"email\": \"not-an-email\",\n  \"password\": \"weak\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"Error code is VALIDATION_ERROR\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"VALIDATION_ERROR\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Invalid Login Credentials (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Verifies wrong credentials return HTTP 401.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"IncorrectPassword999\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 401 Unauthorized\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Error code is INVALID_CREDENTIALS\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"INVALID_CREDENTIALS\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Missing Authentication Token (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Calls a protected route without an Authorization header.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 401 Unauthorized\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Error code is MISSING_TOKEN\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"MISSING_TOKEN\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Invalid Token (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Calls a protected route with a malformed JWT token.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "invalid.jwt.token",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 401 Unauthorized\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Error code is INVALID_TOKEN\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"INVALID_TOKEN\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout \u2013 Revoke Current JWT (POST /api/auth/logout)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/logout",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Save this for Step 16 (END of your workflow). Do NOT run before Folders 3-9 in Collection Runner, because it revokes the current JWT jti in MongoDB `revoked_tokens` (TTL-indexed until expiry).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Logout confirmation returned\", () => {",
+                  "  pm.expect(json.message.toLowerCase()).to.include(\"revoked\");",
+                  "  pm.expect(json).to.have.property(\"revoked_at\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Revoked Token After Logout (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Run immediately AFTER Logout to prove the revoked JWT is rejected by the backend.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 401 Unauthorized\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Error code is TOKEN_REVOKED\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"TOKEN_REVOKED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. User Management",
+      "description": "Retrieve and update the authenticated user's profile.",
+      "item": [
+        {
+          "name": "Get My Profile (GET /api/users/me)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/users/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "description": "Returns the authenticated user's profile from MongoDB.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Matches authenticated user\", () => {",
+                  "  pm.expect(json).to.have.property(\"id\");",
+                  "  pm.expect(json).to.have.property(\"email\");",
+                  "  pm.expect(json).to.have.property(\"full_name\");",
+                  "  pm.expect(json).to.not.have.property(\"password_hash\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update My Profile (PUT /api/users/me)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/users/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "description": "Updates allowed profile fields (`full_name`) for the authenticated user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"Postman Tester Updated\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Profile updated in MongoDB\", () => {",
+                  "  pm.expect(json.full_name).to.eql(\"Postman Tester Updated\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Unauthorized Profile Access (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/users/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "description": "Protected endpoint must reject unauthenticated calls.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 401 Unauthorized\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Image Upload",
+      "description": "Upload JPG, JPEG, PNG, or WEBP room photos using multipart/form-data. Do NOT set a manual Content-Type header\u2014let Postman generate the multipart boundary.",
+      "item": [
+        {
+          "name": "Upload Room Image (POST /api/uploads/room-image)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads/room-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads",
+                "room-image"
+              ]
+            },
+            "description": "Select a local JPG, JPEG, PNG, or WEBP room image for form field `file` before sending. Automatically saves `uploaded_image_id` and `uploaded_image_path`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select a local JPG, JPEG, PNG, or WEBP room photograph (max 10 MB)."
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201 Created\", () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Upload metadata returned\", () => {",
+                  "  pm.expect(json).to.have.property(\"image_id\");",
+                  "  pm.expect(json).to.have.property(\"image_url\");",
+                  "  pm.expect(json).to.have.property(\"relative_path\");",
+                  "  pm.expect([\"image/jpeg\", \"image/png\", \"image/webp\"]).to.include(json.mime_type);",
+                  "  pm.expect(json.width).to.be.above(0);",
+                  "  pm.expect(json.height).to.be.above(0);",
+                  "});",
+                  "if (json.image_id) pm.environment.set(\"uploaded_image_id\", json.image_id);",
+                  "if (json.relative_path) pm.environment.set(\"uploaded_image_path\", json.relative_path);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List My Uploaded Images (GET /api/uploads)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads"
+              ]
+            },
+            "description": "Lists all room image metadata records owned by the authenticated user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Returns array of uploads\", () => {",
+                  "  pm.expect(pm.response.json()).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Uploaded Image Metadata (GET /api/uploads/{image_id})",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads/{{uploaded_image_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads",
+                "{{uploaded_image_id}}"
+              ]
+            },
+            "description": "Retrieves metadata for a specific user-owned uploaded image.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Matches uploaded_image_id\", () => {",
+                  "  pm.expect(json.image_id).to.eql(pm.environment.get(\"uploaded_image_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Missing File Upload (422)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads/room-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads",
+                "room-image"
+              ]
+            },
+            "description": "Submits multipart/form-data without the required `file` field.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": []
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Unsupported File Type (400)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads/room-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads",
+                "room-image"
+              ]
+            },
+            "description": "Select a non-image file (e.g. .txt or .pdf) for `file` to verify extension/MIME rejection.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select an unsupported file (e.g., notes.txt or doc.pdf)."
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "const code = pm.response.json().error.code;",
+                  "pm.test(\"Unsupported file rejected\", () => {",
+                  "  pm.expect([\"INVALID_FILE_EXTENSION\", \"INVALID_MIME_TYPE\", \"CORRUPT_IMAGE\", \"MIME_CONTENT_MISMATCH\"]).to.include(code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Oversized File (> 10 MB) (413)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads/room-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads",
+                "room-image"
+              ]
+            },
+            "description": "Optional manual test: select an image larger than MAX_UPLOAD_SIZE_MB (default 10 MB).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select an image larger than 10 MB."
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 413 Payload Too Large\", () => pm.response.to.have.status(413));",
+                  "pm.test(\"Error code is FILE_TOO_LARGE\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"FILE_TOO_LARGE\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Unauthorized Upload (401)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads/room-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads",
+                "room-image"
+              ]
+            },
+            "description": "Upload must require a valid Bearer JWT.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": []
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 401 Unauthorized\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Cross-User Image Ownership (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/uploads/{{uploaded_image_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "uploads",
+                "{{uploaded_image_id}}"
+              ]
+            },
+            "description": "Set `second_user_token` in your environment to a JWT from a different registered user, then send.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 403 Forbidden\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Error code is FORBIDDEN_IMAGE\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"FORBIDDEN_IMAGE\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Room Analysis",
+      "description": "Groq Vision room image analysis. Returns HTTP 200 with structured analysis when GROQ_API_KEY is configured, or HTTP 503 (`GROQ_API_KEY_MISSING`) when unset.",
+      "item": [
+        {
+          "name": "Analyze Room Image (POST /api/analysis/room)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/analysis/room",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "analysis",
+                "room"
+              ]
+            },
+            "description": "Sends the uploaded room image to Groq Vision API. Requires `GROQ_API_KEY` in `backend/.env`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"{{uploaded_image_id}}\",\n  \"additional_context\": \"Natural afternoon light from the left window.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const code = pm.response.code;",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Returns 200 (configured) or 503 (missing GROQ_API_KEY)\", () => {",
+                  "  pm.expect([200, 503]).to.include(code);",
+                  "});",
+                  "if (code === 200) {",
+                  "  pm.test(\"Structured Groq Vision analysis returned\", () => {",
+                  "    pm.expect(json).to.have.property(\"image_id\");",
+                  "    pm.expect(json).to.have.property(\"model\");",
+                  "    pm.expect(json.analysis).to.have.property(\"overall_summary\");",
+                  "    pm.expect(json.analysis).to.have.property(\"furniture\");",
+                  "    pm.expect(json.analysis).to.have.property(\"improvement_areas\");",
+                  "    pm.expect(json.analysis).to.have.property(\"uncertainties\");",
+                  "  });",
+                  "} else if (code === 503) {",
+                  "  pm.test(\"Reports missing GROQ_API_KEY cleanly\", () => {",
+                  "    pm.expect(json.error.code).to.eql(\"GROQ_API_KEY_MISSING\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Invalid Image ID Format (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/analysis/room",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "analysis",
+                "room"
+              ]
+            },
+            "description": "Verifies malformed ObjectId is rejected with HTTP 400.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"not-a-valid-id\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Error code is INVALID_ID\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"INVALID_ID\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Non-existent Image ID (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/analysis/room",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "analysis",
+                "room"
+              ]
+            },
+            "description": "Verifies valid ObjectId that does not exist returns HTTP 404.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"000000000000000000000000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 404 Not Found\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Error code is IMAGE_NOT_FOUND\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"IMAGE_NOT_FOUND\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Design Recommendations",
+      "description": "Groq LLM structured interior design recommendations. Returns HTTP 200 when GROQ_API_KEY is configured, or HTTP 503 (`GROQ_API_KEY_MISSING`) when unset.",
+      "item": [
+        {
+          "name": "Generate Design Recommendations (POST /api/design/recommendations)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/design/recommendations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "design",
+                "recommendations"
+              ]
+            },
+            "description": "Calls Groq LLM with room details, style, colors, furniture preferences, budget, and optional `room_analysis`. Requires `GROQ_API_KEY`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"{{uploaded_image_id}}\",\n  \"room_type\": \"living room\",\n  \"dimensions\": {\n    \"length\": 16,\n    \"width\": 12,\n    \"height\": 9,\n    \"unit\": \"ft\"\n  },\n  \"design_style\": \"Scandinavian\",\n  \"preferred_colours\": [\n    \"warm white\",\n    \"sage green\",\n    \"light oak\"\n  ],\n  \"furniture_preferences\": [\n    \"linen sofa\",\n    \"oak coffee table\"\n  ],\n  \"budget\": \"$2,500\",\n  \"additional_instructions\": \"Maximize natural light and keep walkways open.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const code = pm.response.code;",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Returns 200 (configured) or 503 (missing GROQ_API_KEY)\", () => {",
+                  "  pm.expect([200, 503]).to.include(code);",
+                  "});",
+                  "if (code === 200) {",
+                  "  pm.test(\"All recommendation categories present\", () => {",
+                  "    const r = json.recommendations;",
+                  "    pm.expect(r).to.have.property(\"design_concept_summary\");",
+                  "    pm.expect(r).to.have.property(\"wall_colours\");",
+                  "    pm.expect(r).to.have.property(\"furniture\");",
+                  "    pm.expect(r).to.have.property(\"furniture_placement\");",
+                  "    pm.expect(r).to.have.property(\"lighting\");",
+                  "    pm.expect(r).to.have.property(\"curtains\");",
+                  "    pm.expect(r).to.have.property(\"flooring\");",
+                  "    pm.expect(r).to.have.property(\"decorations\");",
+                  "    pm.expect(r).to.have.property(\"space_utilization\");",
+                  "  });",
+                  "} else if (code === 503) {",
+                  "  pm.test(\"Reports missing GROQ_API_KEY cleanly\", () => {",
+                  "    pm.expect(json.error.code).to.eql(\"GROQ_API_KEY_MISSING\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Missing Required Fields (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/design/recommendations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "design",
+                "recommendations"
+              ]
+            },
+            "description": "Omits required `design_style` and `budget` fields to test Pydantic validation.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"room_type\": \"living room\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"Error code is VALIDATION_ERROR\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"VALIDATION_ERROR\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Similarity Search \u2013 CLIP + FAISS",
+      "description": "Real Hugging Face CLIP embeddings + FAISS IndexFlatIP cosine search. Add JPG/JPEG/PNG/WEBP reference photos to `backend/reference_images/` before reindexing.",
+      "item": [
+        {
+          "name": "Rebuild Reference Index (POST /api/similarity/reindex)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/similarity/reindex",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "similarity",
+                "reindex"
+              ]
+            },
+            "description": "Scans `backend/reference_images/`, computes real CLIP embeddings (no API key needed; downloads model on first use), and persists the FAISS index.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Reindex metadata returned\", () => {",
+                  "  pm.expect(json).to.have.property(\"clip_model\");",
+                  "  pm.expect(json).to.have.property(\"total_indexed\");",
+                  "  pm.expect(json).to.have.property(\"index_path\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search Similar Reference Images (POST /api/similarity/search)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/similarity/search",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "similarity",
+                "search"
+              ]
+            },
+            "description": "Embeds the uploaded room image with CLIP and searches FAISS. If `backend/reference_images/` is empty, honestly returns `total_indexed: 0` with an empty `results` array.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"{{uploaded_image_id}}\",\n  \"top_k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Similarity search response structure valid\", () => {",
+                  "  pm.expect(json).to.have.property(\"query_image_id\");",
+                  "  pm.expect(json).to.have.property(\"clip_model\");",
+                  "  pm.expect(json).to.have.property(\"total_indexed\");",
+                  "  pm.expect(json.results).to.be.an(\"array\");",
+                  "});",
+                  "if (json.total_indexed === 0) {",
+                  "  pm.test(\"Empty index handled honestly\", () => {",
+                  "    pm.expect(json.results).to.have.lengthOf(0);",
+                  "    pm.expect(json.message).to.be.a(\"string\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Invalid Image ID (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/similarity/search",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "similarity",
+                "search"
+              ]
+            },
+            "description": "Verifies malformed image ID returns HTTP 400.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"invalid-id\",\n  \"top_k\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400 Bad Request\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. AI Image Generation",
+      "description": "Free-tier Cloudflare Workers AI image-to-image redesign provider (@cf/black-forest-labs/flux-2-klein-4b). Stability AI and deprecated SD v1.5 models are removed with NO paid fallback. Groq is NEVER used for image generation. Free allowance: 10,000 Neurons/day (resets 00:00 UTC). Returns 503 when credentials are missing, or 429 (CLOUDFLARE_FREE_LIMIT_EXCEEDED) when daily free quota is reached.",
+      "item": [
+        {
+          "name": "Check Image Generation Provider Status (GET /api/design/generate-image/status)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/design/generate-image/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "design",
+                "generate-image",
+                "status"
+              ]
+            },
+            "description": "Reports Cloudflare Workers AI readiness and required env vars without exposing secrets.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Status fields returned safely\", () => {",
+                  "  pm.expect(json).to.have.property(\"provider\");",
+                  "  pm.expect(json).to.have.property(\"configured\");",
+                  "  pm.expect(json.required_env_vars).to.be.an(\"array\");",
+                  "  pm.expect(json).to.have.property(\"message\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Generate Redesigned Room Image (POST /api/design/generate-image)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/design/generate-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "design",
+                "generate-image"
+              ]
+            },
+            "description": "Transforms the uploaded room image using Cloudflare Workers AI free-tier FLUX.2 [klein] 4B (@cf/black-forest-labs/flux-2-klein-4b). Returns 201 when configured & within free quota, 503 (IMAGE_GEN_NOT_CONFIGURED) when credentials are missing, or 429 (CLOUDFLARE_FREE_LIMIT_EXCEEDED) when the daily 10,000-neuron free allowance is exhausted (no paid fallback).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"{{uploaded_image_id}}\",\n  \"design_style\": \"Japandi\",\n  \"room_type\": \"living room\",\n  \"preferred_colours\": [\n    \"warm oak\",\n    \"cream\",\n    \"sage\"\n  ],\n  \"custom_prompt\": \"Add warm pendant lighting and sheer linen curtains.\",\n  \"strength\": 0.65,\n  \"negative_prompt\": \"blurry, distorted, warped walls, low quality, cartoon, watermark, text\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const code = pm.response.code;",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Returns 201 (configured), 503 (missing creds), or 429 (free limit reached)\", () => {",
+                  "  pm.expect([201, 503, 429]).to.include(code);",
+                  "});",
+                  "if (code === 201) {",
+                  "  pm.test(\"Generated image metadata returned from Cloudflare\", () => {",
+                  "    pm.expect(json.provider).to.eql(\"cloudflare\");",
+                  "    pm.expect(json).to.have.property(\"generated_image_url\");",
+                  "    pm.expect(json).to.have.property(\"relative_path\");",
+                  "  });",
+                  "  if (json.relative_path) pm.environment.set(\"generated_image_path\", json.relative_path);",
+                  "} else if (code === 503) {",
+                  "  pm.test(\"Reports missing Cloudflare configuration cleanly\", () => {",
+                  "    pm.expect(json.error.code).to.eql(\"IMAGE_GEN_NOT_CONFIGURED\");",
+                  "  });",
+                  "} else if (code === 429) {",
+                  "  pm.test(\"Hard-stops on free-tier limit without paid fallback\", () => {",
+                  "    pm.expect(json.error.code).to.eql(\"CLOUDFLARE_FREE_LIMIT_EXCEEDED\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Invalid Strength Parameter (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/design/generate-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "design",
+                "generate-image"
+              ]
+            },
+            "description": "Verifies `strength` outside [0.1, 0.95] is rejected.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"image_id\": \"{{uploaded_image_id}}\",\n  \"design_style\": \"Modern\",\n  \"strength\": 2.5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "9. Design Management",
+      "description": "Full MongoDB-backed CRUD for user-owned design projects with strict per-user isolation.",
+      "item": [
+        {
+          "name": "Create / Save Design (POST /api/designs)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/designs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs"
+              ]
+            },
+            "description": "Saves a design project in MongoDB `designs` collection and captures `design_id`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"Postman Living Room Redesign\",\n  \"room_details\": {\n    \"room_type\": \"living room\",\n    \"dimensions\": \"16x12 ft\"\n  },\n  \"design_preferences\": {\n    \"style\": \"Scandinavian\",\n    \"preferred_colours\": [\n      \"warm white\",\n      \"oak\",\n      \"sage green\"\n    ]\n  },\n  \"uploaded_image_id\": \"{{uploaded_image_id}}\",\n  \"notes\": \"Created via Postman API test suite.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201 Created\", () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Design saved with ID and timestamps\", () => {",
+                  "  pm.expect(json).to.have.property(\"id\");",
+                  "  pm.expect(json).to.have.property(\"user_id\");",
+                  "  pm.expect(json.project_name).to.eql(\"Postman Living Room Redesign\");",
+                  "  pm.expect(json).to.have.property(\"created_at\");",
+                  "  pm.expect(json).to.have.property(\"updated_at\");",
+                  "});",
+                  "if (json.id) pm.environment.set(\"design_id\", json.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get All My Designs (GET /api/designs)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/designs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs"
+              ]
+            },
+            "description": "Lists all design projects belonging strictly to the authenticated user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"List structure valid\", () => {",
+                  "  pm.expect(json).to.have.property(\"total\");",
+                  "  pm.expect(json.items).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Design By ID (GET /api/designs/{design_id})",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/designs/{{design_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs",
+                "{{design_id}}"
+              ]
+            },
+            "description": "Retrieves a single design project owned by the authenticated user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Matches saved design_id\", () => {",
+                  "  pm.expect(json.id).to.eql(pm.environment.get(\"design_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Design (PUT /api/designs/{design_id})",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/designs/{{design_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs",
+                "{{design_id}}"
+              ]
+            },
+            "description": "Updates fields on the saved design project.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"Postman Living Room Redesign v2\",\n  \"notes\": \"Updated via Postman API test suite.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200 OK\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"Updated fields persisted\", () => {",
+                  "  pm.expect(json.project_name).to.eql(\"Postman Living Room Redesign v2\");",
+                  "  pm.expect(json.notes).to.eql(\"Updated via Postman API test suite.\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Invalid Design ID Format (400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/designs/not-a-valid-object-id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs",
+                "not-a-valid-object-id"
+              ]
+            },
+            "description": "Verifies malformed MongoDB ObjectId returns HTTP 400.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Error code is INVALID_ID\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"INVALID_ID\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Unauthorized Design Access (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/designs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs"
+              ]
+            },
+            "description": "Protected endpoint must reject unauthenticated calls.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 401 Unauthorized\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Cross-User Design Ownership (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/designs/{{design_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs",
+                "{{design_id}}"
+              ]
+            },
+            "description": "Run BEFORE Delete Design. Set `second_user_token` to another user's JWT to verify HTTP 403.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 403 Forbidden\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Error code is FORBIDDEN_DESIGN\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"FORBIDDEN_DESIGN\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Design (DELETE /api/designs/{design_id})",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/designs/{{design_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs",
+                "{{design_id}}"
+              ]
+            },
+            "description": "Deletes the design project owned by the authenticated user (returns 204 No Content).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 204 No Content\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative \u2013 Get Design After Deletion (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/designs/{{design_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "designs",
+                "{{design_id}}"
+              ]
+            },
+            "description": "Run immediately after Delete Design to confirm it no longer exists.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 404 Not Found\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Error code is DESIGN_NOT_FOUND\", () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"DESIGN_NOT_FOUND\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

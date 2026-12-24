@@ -1,0 +1,317 @@
+{
+  "description": "Metadata registry for interior design reference images used by CLIP + FAISS similarity search. Place JPG/JPEG/PNG/WEBP reference images in this directory and optionally describe them in the 'items' map keyed by filename. Then call POST /api/similarity/reindex.",
+  "items": {
+    "originals/Bedrooms/images (1).jpg": {
+      "id": "ref_d27a1fe4bd56485e",
+      "title": "Bedroom \u2013 Images (1)",
+      "room_type": "bedroom",
+      "room_category": "Bedroom",
+      "source_folder": "originals/Bedrooms",
+      "sha256": "089e6605511d11a8ae2296cf8f4fac080b4225a16feab28b873211e43c31e313",
+      "tags": [
+        "indian home",
+        "original reference",
+        "bedroom"
+      ]
+    },
+    "originals/Bedrooms/images (2).jpg": {
+      "id": "ref_6fd3b362ed5b47b4",
+      "title": "Bedroom \u2013 Images (2)",
+      "room_type": "bedroom",
+      "room_category": "Bedroom",
+      "source_folder": "originals/Bedrooms",
+      "sha256": "4d95074d6e476650f2f989a25cc84742674bd1010a43b0ac8b69c75ea7b2c7eb",
+      "tags": [
+        "indian home",
+        "original reference",
+        "bedroom"
+      ]
+    },
+    "originals/Bedrooms/images (3).jpg": {
+      "id": "ref_5dc21c27ee964d3b",
+      "title": "Bedroom \u2013 Images (3)",
+      "room_type": "bedroom",
+      "room_category": "Bedroom",
+      "source_folder": "originals/Bedrooms",
+      "sha256": "52dbab798fb3b0dfa1a9e6f58e905703a86b01296fdf12efd493f73d98b955ba",
+      "tags": [
+        "indian home",
+        "original reference",
+        "bedroom"
+      ]
+    },
+    "originals/Bedrooms/images (4).jpg": {
+      "id": "ref_47a24afb1fbf4800",
+      "title": "Bedroom \u2013 Images (4)",
+      "room_type": "bedroom",
+      "room_category": "Bedroom",
+      "source_folder": "originals/Bedrooms",
+      "sha256": "adc6c3fef69a8c2e994f058d5af2ed351b71521bf93bfcc4bc6f14ad3e1489ea",
+      "tags": [
+        "indian home",
+        "original reference",
+        "bedroom"
+      ]
+    },
+    "originals/Bedrooms/images (5).jpg": {
+      "id": "ref_b7cfc0c669714cdc",
+      "title": "Bedroom \u2013 Images (5)",
+      "room_type": "bedroom",
+      "room_category": "Bedroom",
+      "source_folder": "originals/Bedrooms",
+      "sha256": "67d0e0d82e423ef244e34cec40b34b5f9cefff3e3062e7251efeb34bc2d6d36c",
+      "tags": [
+        "indian home",
+        "original reference",
+        "bedroom"
+      ]
+    },
+    "originals/Bedrooms/images.jpg": {
+      "id": "ref_059d3fa8eacb4381",
+      "title": "Bedroom \u2013 Images",
+      "room_type": "bedroom",
+      "room_category": "Bedroom",
+      "source_folder": "originals/Bedrooms",
+      "sha256": "dfc6ca27f50caae22c3ea2bc5a1155c8a284808e700f7dce8f744ca7a4015e04",
+      "tags": [
+        "indian home",
+        "original reference",
+        "bedroom"
+      ]
+    },
+    "originals/Bedrooms/istockphoto-1473668221-612x612.jpg": {
+      "id": "ref_a3d024b3ecd14eba",
+      "title": "Bedroom \u2013 Istockphoto 1473668221 612X612",
+      "room_type": "bedroom",
+      "room_category": "Bedroom",
+      "source_folder": "originals/Bedrooms",
+      "sha256": "c5977ec24fa4bced0506e5e86bf87bb402d1631d50c3a02cda03478a615478d0",
+      "tags": [
+        "indian home",
+        "original reference",
+        "bedroom"
+      ]
+    },
+    "originals/Kitchen/images (10).jpg": {
+      "id": "ref_c04c0ee2499941ec",
+      "title": "Kitchen \u2013 Images (10)",
+      "room_type": "kitchen",
+      "room_category": "Kitchen",
+      "source_folder": "originals/Kitchen",
+      "sha256": "a3c5068d79567ee5c38d1f1a7da46dde9f1b02a3e777f312df9e13c16071048a",
+      "tags": [
+        "indian home",
+        "original reference",
+        "kitchen"
+      ]
+    },
+    "originals/Kitchen/images (11).jpg": {
+      "id": "ref_7f7529b0b7f54c3b",
+      "title": "Kitchen \u2013 Images (11)",
+      "room_type": "kitchen",
+      "room_category": "Kitchen",
+      "source_folder": "originals/Kitchen",
+      "sha256": "f36a439b476111b563c3d57fc5a53494044a57d643281d4912901ff90d096786",
+      "tags": [
+        "indian home",
+        "original reference",
+        "kitchen"
+      ]
+    },
+    "originals/Kitchen/images (12).jpg": {
+      "id": "ref_bce2d1529fbe44ce",
+      "title": "Kitchen \u2013 Images (12)",
+      "room_type": "kitchen",
+      "room_category": "Kitchen",
+      "source_folder": "originals/Kitchen",
+      "sha256": "358507d6aa736bd2af2249f79ea1c6d50de9e48f126b8a089d6075dfd9a1f6be",
+      "tags": [
+        "indian home",
+        "original reference",
+        "kitchen"
+      ]
+    },
+    "originals/Kitchen/images (9).jpg": {
+      "id": "ref_fbcd461efe114ce7",
+      "title": "Kitchen \u2013 Images (9)",
+      "room_type": "kitchen",
+      "room_category": "Kitchen",
+      "source_folder": "originals/Kitchen",
+      "sha256": "bf48c3bf0f533e770ff42c26ccf930df93ee89132c6b48e284d7370b3033ea2b",
+      "tags": [
+        "indian home",
+        "original reference",
+        "kitchen"
+      ]
+    },
+    "originals/Living rooms/images (14).jpg": {
+      "id": "ref_c2bcdd54d60541df",
+      "title": "Living Room \u2013 Images (14)",
+      "room_type": "living room",
+      "room_category": "Living Room",
+      "source_folder": "originals/Living rooms",
+      "sha256": "415d3e5db2b8a275f24ade516fde050725a48e9251d48909de082ee9a0e8bd85",
+      "tags": [
+        "indian home",
+        "original reference",
+        "living room"
+      ]
+    },
+    "originals/Living rooms/images (15).jpg": {
+      "id": "ref_9b0eb7bdc22c42ad",
+      "title": "Living Room \u2013 Images (15)",
+      "room_type": "living room",
+      "room_category": "Living Room",
+      "source_folder": "originals/Living rooms",
+      "sha256": "0fedc68d389de475c5dd8570722d36b406fca3dbd960cfcdf65b2ceee2a75d25",
+      "tags": [
+        "indian home",
+        "original reference",
+        "living room"
+      ]
+    },
+    "originals/Living rooms/images (16).jpg": {
+      "id": "ref_fad924f083ee4763",
+      "title": "Living Room \u2013 Images (16)",
+      "room_type": "living room",
+      "room_category": "Living Room",
+      "source_folder": "originals/Living rooms",
+      "sha256": "a639b55b82dc73b6acff1056d067836d8bdda4369d014d4971284daf8475fa60",
+      "tags": [
+        "indian home",
+        "original reference",
+        "living room"
+      ]
+    },
+    "originals/Living rooms/images (6).jpg": {
+      "id": "ref_5d6da3cdb8ac4855",
+      "title": "Living Room \u2013 Images (6)",
+      "room_type": "living room",
+      "room_category": "Living Room",
+      "source_folder": "originals/Living rooms",
+      "sha256": "898aaacf8468870d86dd2e89ea9f20456ed605e5a4b23c5402da0368ec056b78",
+      "tags": [
+        "indian home",
+        "original reference",
+        "living room"
+      ]
+    },
+    "originals/Living rooms/images (7).jpg": {
+      "id": "ref_544e455202dc486b",
+      "title": "Living Room \u2013 Images (7)",
+      "room_type": "living room",
+      "room_category": "Living Room",
+      "source_folder": "originals/Living rooms",
+      "sha256": "830fa4c2206d6f0c975be636ad676bd0ba346a04f71d8dd08826bdc2cfefadd6",
+      "tags": [
+        "indian home",
+        "original reference",
+        "living room"
+      ]
+    },
+    "originals/Living rooms/images (8).jpg": {
+      "id": "ref_40b51689ad2742f4",
+      "title": "Living Room \u2013 Images (8)",
+      "room_type": "living room",
+      "room_category": "Living Room",
+      "source_folder": "originals/Living rooms",
+      "sha256": "055f87fc19de717c31ce572ccbfff0c118d28da49fc12d348bb06d81baabad79",
+      "tags": [
+        "indian home",
+        "original reference",
+        "living room"
+      ]
+    },
+    "originals/Living rooms/istockphoto-1154831581-612x612.jpg": {
+      "id": "ref_8d1dbdf91f25491a",
+      "title": "Living Room \u2013 Istockphoto 1154831581 612X612",
+      "room_type": "living room",
+      "room_category": "Living Room",
+      "source_folder": "originals/Living rooms",
+      "sha256": "f3cf9921b9b9547ccdb478ae4d78a52cd9c72ccd223d803c3c54bdb9d0235711",
+      "tags": [
+        "indian home",
+        "original reference",
+        "living room"
+      ]
+    },
+    "originals/Study room/abandoned-study-room-stockcake.jpg": {
+      "id": "ref_51357630b6594345",
+      "title": "Study Room \u2013 Abandoned Study Room Stockcake",
+      "room_type": "study room",
+      "room_category": "Study Room",
+      "source_folder": "originals/Study room",
+      "sha256": "9e78b28ebb12c52bfbecf275f26d79b352712bd5651d36e24ac8d720df69e091",
+      "tags": [
+        "indian home",
+        "original reference",
+        "study room"
+      ]
+    },
+    "originals/Study room/images (13).jpg": {
+      "id": "ref_db3661b400a4424b",
+      "title": "Study Room \u2013 Images (13)",
+      "room_type": "study room",
+      "room_category": "Study Room",
+      "source_folder": "originals/Study room",
+      "sha256": "b61291c76347b7fa9c74460dd7cb4a4d736e56a85a369dfd81d8a18e686dcb87",
+      "tags": [
+        "indian home",
+        "original reference",
+        "study room"
+      ]
+    },
+    "originals/Study room/images (17).jpg": {
+      "id": "ref_6eddb5a7fc214e0c",
+      "title": "Study Room \u2013 Images (17)",
+      "room_type": "study room",
+      "room_category": "Study Room",
+      "source_folder": "originals/Study room",
+      "sha256": "7cb13b8e19ef0233d067bc7be1b374578af674e55177c2f6beee2c7394568bec",
+      "tags": [
+        "indian home",
+        "original reference",
+        "study room"
+      ]
+    },
+    "originals/Study room/images (18).jpg": {
+      "id": "ref_535a0ba44aa24f0e",
+      "title": "Study Room \u2013 Images (18)",
+      "room_type": "study room",
+      "room_category": "Study Room",
+      "source_folder": "originals/Study room",
+      "sha256": "d6bb5744eb2b5c876d0ea27af0616a8283dee3105f94afceb1fe7cd7a512ed9c",
+      "tags": [
+        "indian home",
+        "original reference",
+        "study room"
+      ]
+    },
+    "originals/Study room/images (19).jpg": {
+      "id": "ref_5eacf89af15e43e1",
+      "title": "Study Room \u2013 Images (19)",
+      "room_type": "study room",
+      "room_category": "Study Room",
+      "source_folder": "originals/Study room",
+      "sha256": "d6200d4743d013ef4a4a777577fdd9cd624952663758ed6d408b230d09e09fdf",
+      "tags": [
+        "indian home",
+        "original reference",
+        "study room"
+      ]
+    },
+    "originals/Study room/images (20).jpg": {
+      "id": "ref_bc9aa7e1c0fd4083",
+      "title": "Study Room \u2013 Images (20)",
+      "room_type": "study room",
+      "room_category": "Study Room",
+      "source_folder": "originals/Study room",
+      "sha256": "c5e55ad9d3428e31eaceda3f1fe460a7f7bb594152a5601961ef7f4664974a30",
+      "tags": [
+        "indian home",
+        "original reference",
+        "study room"
+      ]
+    }
+  }
+}

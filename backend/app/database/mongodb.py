@@ -1,0 +1,137 @@
+"""MongoDB connection manager using PyMongo."""
+
+from typing import Optional
+
+from pymongo import ASCENDING, DESCENDING, MongoClient
+from pymongo.collection import Collection
+from pymongo.database import Database
+from pymongo.errors import PyMongoError
+
+from app.config.settings import get_settings
+from app.utils.exceptions import ServiceUnavailableError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+USERS_COLLECTION = "users"
+DESIGNS_COLLECTION = "designs"
+UPLOADED_IMAGES_COLLECTION = "uploaded_images"
+REVOKED_TOKENS_COLLECTION = "revoked_tokens"
+
+
+class MongoDBManager:
+    """Manages PyMongo client lifecycle, health checks, and collection indexes."""
+
+    def __init__(self) -> None:
+        self._client: Optional[MongoClient] = None
+        self._database: Optional[Database] = None
+
+    @property
+    def client(self) -> Optional[MongoClient]:
+        return self._client
+
+    @property
+    def database(self) -> Database:
+        if self._database is None:
+            raise ServiceUnavailableError(
+                "Database connection is not initialized.",
+                error_code="DATABASE_NOT_INITIALIZED",
+            )
+        return self._database
+
+    def connect(self, uri: Optional[str] = None, db_name: Optional[str] = None) -> Database:
+        """Connect to MongoDB, verify reachability with ping, and ensure indexes."""
+        settings = get_settings()
+        target_uri = uri or settings.mongodb_uri
+        target_db = db_name or settings.mongodb_db_name
+
+        if self._client is not None and self._database is not None:
+            return self._database
+
+        try:
+            client: MongoClient = MongoClient(
+                target_uri,
+                serverSelectionTimeoutMS=5000,
+                connectTimeoutMS=5000,
+                socketTimeoutMS=10000,
+                tz_aware=True,
+            )
+            client.admin.command("ping")
+            db = client[target_db]
+            self._client = client
+            self._database = db
+            self.ensure_indexes()
+            logger.info("Connected to MongoDB database '%s'.", target_db)
+            return db
+        except PyMongoError as exc:
+            logger.error("Failed to connect to MongoDB: %s", exc)
+            raise ServiceUnavailableError(
+                "Unable to connect to MongoDB database.",
+                error_code="DATABASE_CONNECTION_FAILED",
+            ) from exc
+
+    def set_database(self, database: Database, client: Optional[MongoClient] = None) -> None:
+        """Inject a database instance (primarily used by tests)."""
+        self._client = client
+        self._database = database
+
+    def disconnect(self) -> None:
+        """Close the MongoDB client connection."""
+        if self._client is not None:
+            self._client.close()
+            logger.info("Disconnected from MongoDB.")
+        self._client = None
+        self._database = None
+
+    def ping(self) -> bool:
+        """Check whether the connected MongoDB server is responsive."""
+        if self._database is None:
+            return False
+        try:
+            self._database.command("ping")
+            return True
+        except PyMongoError:
+            return False
+
+    def ensure_indexes(self) -> None:
+        """Create required indexes idempotently."""
+        db = self.database
+        db[USERS_COLLECTION].create_index([("email", ASCENDING)], unique=True, name="uniq_users_email")
+        db[UPLOADED_IMAGES_COLLECTION].create_index(
+            [("user_id", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_uploads_user_created",
+        )
+        db[DESIGNS_COLLECTION].create_index(
+            [("user_id", ASCENDING), ("updated_at", DESCENDING)],
+            name="idx_designs_user_updated",
+        )
+        db[REVOKED_TOKENS_COLLECTION].create_index(
+            [("jti", ASCENDING)], unique=True, name="uniq_revoked_jti"
+        )
+        db[REVOKED_TOKENS_COLLECTION].create_index(
+            [("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_revoked_expires"
+        )
+
+
+mongo_manager = MongoDBManager()
+
+
+def get_database() -> Database:
+    """FastAPI dependency returning the active MongoDB database."""
+    return mongo_manager.database
+
+
+def get_users_collection(db: Optional[Database] = None) -> Collection:
+    return (db if db is not None else get_database())[USERS_COLLECTION]
+
+
+def get_designs_collection(db: Optional[Database] = None) -> Collection:
+    return (db if db is not None else get_database())[DESIGNS_COLLECTION]
+
+
+def get_uploads_collection(db: Optional[Database] = None) -> Collection:
+    return (db if db is not None else get_database())[UPLOADED_IMAGES_COLLECTION]
+
+
+def get_revoked_tokens_collection(db: Optional[Database] = None) -> Collection:
+    return (db if db is not None else get_database())[REVOKED_TOKENS_COLLECTION]
