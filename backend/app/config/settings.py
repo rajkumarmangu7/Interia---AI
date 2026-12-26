@@ -54,8 +54,8 @@ class Settings(BaseSettings):
 
     # Groq Vision & LLM
     groq_api_key: str = ""
-    groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
-    groq_llm_model: str = "llama-3.3-70b-versatile"
+    groq_vision_model: str = "qwen/qwen3.8-27b"
+    groq_llm_model: str = "openai/gpt-oss-120b"
     groq_vision_max_tokens: int = Field(default=900, ge=256, le=4096)
     groq_timeout_seconds: int = Field(default=60, ge=5, le=300)
 
