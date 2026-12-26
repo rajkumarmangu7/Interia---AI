@@ -1,17 +1,12 @@
 # Interia AI – Smart Interior Design Assistant
 
 [![Live App](https://img.shields.io/badge/Live%20App-Vercel-000000?style=for-the-badge&logo=vercel)](https://interia-ai.vercel.app)
-[![Backend API](https://img.shields.io/badge/Backend%20API-Render-46E3B7?style=for-the-badge&logo=render&logoColor=000000)](https://interia-api-kiqx.onrender.com/health)
 
-## Live Links
+## Live Link
 
-| Service | URL |
-|---|---|
-| **Live Web App (Frontend – Vercel)** | https://interia-ai.vercel.app |
-| **Live Backend API (Render)** | https://interia-api-kiqx.onrender.com |
-| **API Health Check** | https://interia-api-kiqx.onrender.com/health |
+- **Interia AI (Live App):** https://interia-ai.vercel.app
 
-> Note: The backend runs on Render's free tier, so the first request after ~15 minutes of inactivity may take 30–60 seconds to wake up. Swagger/ReDoc/OpenAPI endpoints are intentionally disabled in production.
+> Note: First load after ~15 minutes of inactivity may take 30–60 seconds while the backend wakes up.
 
 ## Key Features
 
