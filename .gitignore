@@ -1,0 +1,6 @@
+# Design reference templates (local only, not needed in repo/deployments)
+Sample_UI_Template/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
