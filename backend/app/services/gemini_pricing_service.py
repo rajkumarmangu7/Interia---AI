@@ -513,9 +513,21 @@ class GeminiPricingService:
                 True,
             )
 
-        # 2. Check GEMINI_API_KEY configuration
+        # 2. Check GEMINI_API_KEY configuration (NEVER discard already-validated Atlas cache!)
         settings = get_settings()
         if not settings.gemini_api_key:
+            if cached:
+                total_cached = sum(len(v) for v in cached.values())
+                return (
+                    cached,
+                    "cached_grounded",
+                    (
+                        f"Using {total_cached} validated published online price listing(s) from MongoDB Atlas "
+                        f"across {len(cached)} category(ies) for {city_clean} (GEMINI_API_KEY is not configured "
+                        "for live re-research). Unmatched items keep indicative estimates."
+                    ),
+                    False,
+                )
             return (
                 {},
                 "not_configured",
