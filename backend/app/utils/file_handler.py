@@ -171,6 +171,28 @@ def resolve_stored_file(relative_path: str) -> Path:
     return candidate
 
 
+def delete_stored_upload_file(relative_path: str) -> bool:
+    """Safely delete a user-uploaded file strictly under backend/uploads/.
+
+    Returns True if a file was removed, False if missing (e.g. ephemeral cloud disk).
+    Never deletes files outside uploads/ (such as reference_images/).
+    """
+    if not relative_path:
+        return False
+    settings = get_settings()
+    clean_rel = relative_path.lstrip("/").replace("\\", "/")
+    if not clean_rel.startswith("uploads/"):
+        return False
+    sub = clean_rel[len("uploads/") :]
+    candidate = (settings.upload_path / sub).resolve()
+    if settings.upload_path not in candidate.parents:
+        raise BadRequestError("Path traversal detected.", error_code="INVALID_PATH")
+    if candidate.is_file():
+        candidate.unlink(missing_ok=True)
+        return True
+    return False
+
+
 def image_file_to_data_url(path: Path, mime_type: str = "image/jpeg") -> str:
     """Encode an image file as a base64 data URL for multimodal APIs."""
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")

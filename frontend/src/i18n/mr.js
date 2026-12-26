@@ -161,6 +161,10 @@ const mr = {
       skipRedesign: 'थेट रीडिझाइनकडे जा',
       emptyPreview: 'प्रिव्ह्यू पाहण्यासाठी फोटो निवडा किंवा अपलोड करा.',
       idLabel: 'आयडी',
+      deleteImage: 'फोटो हटवा',
+      deleting: 'हटवत आहे...',
+      deleteTooltip: 'फोटो हटवा',
+      deleteConfirm: '"{name}" हा फोटो कायमचा हटवायचा का?',
     },
     analysis: {
       eyebrow: 'Groq Vision तपासणी',
@@ -317,6 +321,7 @@ const mr = {
     },
     messages: {
       uploaded: '"{name}" अपलोड झाले ({w}×{h}).',
+      imageDeleted: 'फोटो "{name}" हटवला.',
       selectImageFirst: 'प्रथम खोलीचा फोटो निवडा.',
       visionDone: '{model} द्वारे तपासणी पूर्ण झाली.',
       needDimsEstimate: 'योग्य लांबी आणि रुंदी (> 0) प्रविष्ट करा.',

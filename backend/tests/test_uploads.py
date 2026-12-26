@@ -98,3 +98,26 @@ def test_upload_ownership_is_enforced(client, auth_headers, second_user_headers)
 
     other = client.get(f"/api/uploads/{image_id}", headers=second_user_headers)
     assert other.status_code == 403
+
+
+def test_delete_upload_enforces_ownership_and_removes_record(client, auth_headers, second_user_headers):
+    payload = make_test_image_bytes("PNG")
+    up = client.post(
+        "/api/uploads/room-image",
+        files={"file": ("to_delete.png", payload, "image/png")},
+        headers=auth_headers,
+    )
+    assert up.status_code == 201
+    image_id = up.json()["image_id"]
+
+    # Another user cannot delete it
+    forbidden = client.delete(f"/api/uploads/{image_id}", headers=second_user_headers)
+    assert forbidden.status_code == 403
+
+    # Owner deletes it successfully
+    deleted = client.delete(f"/api/uploads/{image_id}", headers=auth_headers)
+    assert deleted.status_code == 204
+
+    # Subsequent lookup returns 404
+    missing = client.get(f"/api/uploads/{image_id}", headers=auth_headers)
+    assert missing.status_code == 404

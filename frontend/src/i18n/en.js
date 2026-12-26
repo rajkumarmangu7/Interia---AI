@@ -172,6 +172,10 @@ const en = {
       skipRedesign: 'skip to img2img redesign',
       emptyPreview: 'Select or upload a room image to preview it here.',
       idLabel: 'ID',
+      deleteImage: 'delete image',
+      deleting: 'deleting...',
+      deleteTooltip: 'Delete image',
+      deleteConfirm: 'Delete "{name}" permanently?',
     },
     analysis: {
       eyebrow: 'groq vision inspection',
@@ -339,6 +343,7 @@ const en = {
     },
     messages: {
       uploaded: 'Uploaded "{name}" ({w}×{h}).',
+      imageDeleted: 'Deleted image "{name}".',
       selectImageFirst: 'Select or upload a room image first.',
       visionDone: 'Groq Vision audit completed via {model}.',
       needDimsEstimate:

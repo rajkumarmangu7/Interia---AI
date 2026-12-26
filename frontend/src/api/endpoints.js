@@ -29,6 +29,8 @@ export const uploadsApi = {
   },
   listUploads: () => apiRequest('/api/uploads'),
   getUpload: (imageId) => apiRequest(`/api/uploads/${encodeURIComponent(imageId)}`),
+  deleteUpload: (imageId) =>
+    apiRequest(`/api/uploads/${encodeURIComponent(imageId)}`, { method: 'DELETE' }),
 };
 
 export const analysisApi = {

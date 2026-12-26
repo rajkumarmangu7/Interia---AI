@@ -16,6 +16,7 @@ import {
   Save,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   UploadCloud,
   Wand2,
 } from 'lucide-react';
@@ -118,6 +119,7 @@ export default function StudioPage({ onStepChange }) {
   const [selectedImage, setSelectedImage] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [deletingImageId, setDeletingImageId] = useState(null);
 
   // Step 2: Vision Analysis
   const [visionContext, setVisionContext] = useState('');
@@ -362,6 +364,40 @@ export default function StudioPage({ onStepChange }) {
       setUploading(false);
     }
   }, [t]);
+
+  const handleDeleteImage = useCallback(
+    async (img) => {
+      if (!img?.image_id) return;
+      const label = img.original_filename || img.image_id;
+      if (!window.confirm(t('studio.upload.deleteConfirm', { name: label }))) return;
+      setDeletingImageId(img.image_id);
+      setAlert({ type: '', message: '' });
+      try {
+        await uploadsApi.deleteUpload(img.image_id);
+        setUploads((prev) => {
+          const next = prev.filter((item) => item.image_id !== img.image_id);
+          setSelectedImage((current) =>
+            current?.image_id === img.image_id ? next[0] || null : current
+          );
+          return next;
+        });
+        if (selectedImage?.image_id === img.image_id) {
+          setVisionResult(null);
+          setGeneratedResult(null);
+          setGeneratedVariations([]);
+        }
+        setAlert({
+          type: 'success',
+          message: t('studio.messages.imageDeleted', { name: label }),
+        });
+      } catch (err) {
+        setAlert({ type: 'error', message: formatApiError(err) });
+      } finally {
+        setDeletingImageId(null);
+      }
+    },
+    [selectedImage, t]
+  );
 
   const handleRunVision = async () => {
     if (!selectedImage?.image_id) {
@@ -899,31 +935,53 @@ export default function StudioPage({ onStepChange }) {
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-[340px] overflow-y-auto pr-1">
                   {uploads.map((img) => {
                     const active = selectedImage?.image_id === img.image_id;
+                    const isDeleting = deletingImageId === img.image_id;
                     return (
-                      <button
+                      <div
                         key={img.image_id}
-                        type="button"
-                        onClick={() => setSelectedImage(img)}
-                        className={`text-left border transition-all cursor-pointer overflow-hidden ${
+                        className={`relative border transition-all overflow-hidden group ${
                           active
                             ? 'border-[#242423] ring-1 ring-[#242423] bg-white'
                             : 'border-[#C7C5C0] bg-[#EAE9E6] hover:border-[#706F6C]'
                         }`}
                       >
-                        <img
-                          src={resolveMediaUrl(img.image_url || img.relative_path)}
-                          alt={img.original_filename}
-                          className="w-full h-24 object-cover"
-                        />
-                        <div className="p-2">
-                          <p className="text-[11px] font-medium text-[#242423] truncate">
-                            {img.original_filename}
-                          </p>
-                          <p className="text-[10px] text-[#706F6C]">
-                            {img.width}×{img.height} · {formatBytes(img.size_bytes)}
-                          </p>
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedImage(img)}
+                          className="w-full text-left cursor-pointer block"
+                        >
+                          <img
+                            src={resolveMediaUrl(img.image_url || img.relative_path)}
+                            alt={img.original_filename}
+                            className="w-full h-24 object-cover bg-[#D8D6D1]"
+                          />
+                          <div className="p-2">
+                            <p className="text-[11px] font-medium text-[#242423] truncate">
+                              {img.original_filename}
+                            </p>
+                            <p className="text-[10px] text-[#706F6C]">
+                              {img.width}×{img.height} · {formatBytes(img.size_bytes)}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteImage(img);
+                          }}
+                          title={t('studio.upload.deleteTooltip')}
+                          aria-label={t('studio.upload.deleteTooltip')}
+                          className="absolute top-1.5 right-1.5 p-1.5 bg-[#F5F4F2]/95 hover:bg-[#B91C1C] hover:text-white text-[#464543] border border-[#C7C5C0] hover:border-[#B91C1C] disabled:opacity-50 transition-colors cursor-pointer shadow-xs"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -971,6 +1029,23 @@ export default function StudioPage({ onStepChange }) {
                     className="border border-[#343434] text-[#343434] hover:bg-[#343434] hover:text-white text-xs uppercase tracking-[0.1em] px-5 py-3 transition-colors cursor-pointer"
                   >
                     {t('studio.upload.skipRedesign')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingImageId === selectedImage.image_id}
+                    onClick={() => handleDeleteImage(selectedImage)}
+                    className="border border-[#B91C1C] text-[#B91C1C] hover:bg-[#B91C1C] hover:text-white disabled:opacity-50 text-xs uppercase tracking-[0.1em] px-4 py-3 inline-flex items-center gap-2 transition-colors cursor-pointer ml-auto"
+                  >
+                    {deletingImageId === selectedImage.image_id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {deletingImageId === selectedImage.image_id
+                        ? t('studio.upload.deleting')
+                        : t('studio.upload.deleteImage')}
+                    </span>
                   </button>
                 </div>
               </>

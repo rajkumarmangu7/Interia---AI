@@ -172,6 +172,10 @@ const te = {
       skipRedesign: 'నేరుగా రీడిజైన్‌కు వెళ్లండి',
       emptyPreview: 'ప్రివ్యూ చూడటానికి గది ఫోటోను ఎంచుకోండి లేదా అప్‌లోడ్ చేయండి.',
       idLabel: 'ఐడి',
+      deleteImage: 'ఫోటో తొలగించు',
+      deleting: 'తొలగిస్తోంది...',
+      deleteTooltip: 'ఫోటో తొలగించు',
+      deleteConfirm: '"{name}" ఫోటోను శాశ్వతంగా తొలగించాలా?',
     },
     analysis: {
       eyebrow: 'Groq Vision తనిఖీ',
@@ -339,6 +343,7 @@ const te = {
     },
     messages: {
       uploaded: '"{name}" అప్‌లోడ్ అయ్యింది ({w}×{h}).',
+      imageDeleted: 'ఫోటో "{name}" తొలగించబడింది.',
       selectImageFirst: 'ముందు గది ఫోటోను ఎంచుకోండి లేదా అప్‌లోడ్ చేయండి.',
       visionDone: '{model} ద్వారా Groq Vision తనిఖీ పూర్తయింది.',
       needDimsEstimate: 'దయచేసి సరైన గది పొడవు మరియు వెడల్పు (> 0) నమోదు చేయండి.',

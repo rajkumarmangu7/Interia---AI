@@ -2,7 +2,7 @@
 
 from typing import List
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from pymongo import DESCENDING
 from pymongo.database import Database
 
@@ -14,6 +14,7 @@ from app.services.auth_service import get_current_user
 from app.services.design_service import get_owned_uploaded_image
 from app.utils.file_handler import (
     build_media_url,
+    delete_stored_upload_file,
     save_uploaded_room_image,
     validate_and_read_image,
 )
@@ -100,3 +101,20 @@ def get_upload_metadata(
     """Return metadata for a specific uploaded image owned by the current user."""
     doc = get_owned_uploaded_image(db, image_id, current_user.id)
     return _serialize_upload(doc)
+
+
+@router.delete(
+    "/{image_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete an uploaded room image",
+)
+def delete_upload(
+    image_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db: Database = Depends(get_database),
+) -> Response:
+    """Delete an uploaded room image record and its stored file if owned by the current user."""
+    doc = get_owned_uploaded_image(db, image_id, current_user.id)
+    delete_stored_upload_file(doc.get("relative_path", ""))
+    get_uploads_collection(db).delete_one({"_id": doc["_id"], "user_id": current_user.id})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

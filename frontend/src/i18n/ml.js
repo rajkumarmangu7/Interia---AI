@@ -162,6 +162,10 @@ const ml = {
       skipRedesign: 'നേരിട്ട് പുനർരൂപകൽപ്പനയിലേക്ക്',
       emptyPreview: 'പ്രിവ്യൂ കാണാൻ ഒരു ഫോട്ടോ തിരഞ്ഞെടുക്കുക.',
       idLabel: 'ഐഡി',
+      deleteImage: 'ചിത്രം നീക്കുക',
+      deleting: 'നീക്കുന്നു...',
+      deleteTooltip: 'ചിത്രം നീക്കുക',
+      deleteConfirm: '"{name}" എന്ന ചിത്രം സ്ഥിരമായി ഇല്ലാതാക്കണോ?',
     },
     analysis: {
       eyebrow: 'Groq Vision പരിശോധന',
@@ -318,6 +322,7 @@ const ml = {
     },
     messages: {
       uploaded: '"{name}" അപ്‌ലോഡ് ചെയ്തു ({w}×{h}).',
+      imageDeleted: 'ചിത്രം "{name}" ഇല്ലാതാക്കി.',
       selectImageFirst: 'ആദ്യം ഒരു മുറി ഫോട്ടോ തിരഞ്ഞെടുക്കുക.',
       visionDone: '{model} വഴി പരിശോധന പൂർത്തിയായി.',
       needDimsEstimate: 'നീളവും വീതിയും (> 0) നൽകുക.',

@@ -164,6 +164,10 @@ const kn = {
       skipRedesign: 'ನೇರವಾಗಿ ಮರು ವಿನ್ಯಾಸಕ್ಕೆ ಹೋಗಿ',
       emptyPreview: 'ಮುನ್ನೋಟ ನೋಡಲು ಕೋಣೆ ಫೋಟೋ ಆಯ್ಕೆಮಾಡಿ ಅಥವಾ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.',
       idLabel: 'ಐಡಿ',
+      deleteImage: 'ಚಿತ್ರ ಅಳಿಸಿ',
+      deleting: 'ಅಳಿಸುತ್ತಿದೆ...',
+      deleteTooltip: 'ಚಿತ್ರ ಅಳಿಸಿ',
+      deleteConfirm: '"{name}" ಚಿತ್ರವನ್ನು ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಬೇಕೇ?',
     },
     analysis: {
       eyebrow: 'Groq Vision ಪರಿಶೀಲನೆ',
@@ -323,6 +327,7 @@ const kn = {
     },
     messages: {
       uploaded: '"{name}" ಅಪ್‌ಲೋಡ್ ಆಯಿತು ({w}×{h}).',
+      imageDeleted: 'ಚಿತ್ರ "{name}" ಅಳಿಸಲಾಗಿದೆ.',
       selectImageFirst: 'ಮೊದಲು ಕೋಣೆ ಫೋಟೋ ಆಯ್ಕೆಮಾಡಿ.',
       visionDone: '{model} ಮೂಲಕ Groq Vision ಪರಿಶೀಲನೆ ಪೂರ್ಣಗೊಂಡಿದೆ.',
       needDimsEstimate: 'ಸರಿಯಾದ ಉದ್ದ ಮತ್ತು ಅಗಲ (> 0) ನಮೂದಿಸಿ.',

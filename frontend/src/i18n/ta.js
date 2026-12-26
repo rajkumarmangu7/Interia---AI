@@ -172,6 +172,10 @@ const ta = {
       skipRedesign: 'நேரடியாக மறுவடிவமைப்பிற்குச் செல்லவும்',
       emptyPreview: 'முன்னோட்டத்தைக் காண அறை புகைப்படத்தைத் தேர்ந்தெடுக்கவும் அல்லது பதிவேற்றவும்.',
       idLabel: 'ஐடி',
+      deleteImage: 'படத்தை நீக்கு',
+      deleting: 'நீக்குகிறது...',
+      deleteTooltip: 'படத்தை நீக்கு',
+      deleteConfirm: '"{name}" படத்தை நிரந்தரமாக நீக்கவா?',
     },
     analysis: {
       eyebrow: 'Groq Vision ஆய்வு',
@@ -332,6 +336,7 @@ const ta = {
     },
     messages: {
       uploaded: '"{name}" பதிவேற்றப்பட்டது ({w}×{h}).',
+      imageDeleted: 'படம் "{name}" நீக்கப்பட்டது.',
       selectImageFirst: 'முதலில் அறை புகைப்படத்தைத் தேர்ந்தெடுக்கவும்.',
       visionDone: '{model} மூலம் Groq Vision ஆய்வு முடிந்தது.',
       needDimsEstimate: 'சரியான அறை நீளம் மற்றும் அகலத்தை (> 0) உள்ளிடவும்.',

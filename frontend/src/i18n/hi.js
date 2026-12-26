@@ -172,6 +172,10 @@ const hi = {
       skipRedesign: 'सीधे रीडिज़ाइन पर जाएँ',
       emptyPreview: 'प्रीव्यू देखने के लिए किसी कमरे की फोटो चुनें या अपलोड करें।',
       idLabel: 'आईडी',
+      deleteImage: 'फोटो हटाएँ',
+      deleting: 'हटाया जा रहा है...',
+      deleteTooltip: 'फोटो हटाएँ',
+      deleteConfirm: 'क्या आप "{name}" को स्थायी रूप से हटाना चाहते हैं?',
     },
     analysis: {
       eyebrow: 'Groq Vision निरीक्षण',
@@ -338,6 +342,7 @@ const hi = {
     },
     messages: {
       uploaded: '"{name}" अपलोड हुआ ({w}×{h}).',
+      imageDeleted: 'फोटो "{name}" हटाई गई।',
       selectImageFirst: 'पहले कमरे की फोटो चुनें या अपलोड करें।',
       visionDone: '{model} द्वारा Groq Vision जाँच पूरी हुई।',
       needDimsEstimate: 'कृपया पहले कमरे की सही लंबाई और चौड़ाई (> 0) दर्ज करें।',
