@@ -10,6 +10,35 @@ SQFT_PER_SQM = FT_PER_METER * FT_PER_METER
 BudgetTier = Literal["ultra_budget", "economy", "mid_range", "premium"]
 BudgetValidationStatus = Literal["within_budget", "revised_to_fit", "insufficient_budget"]
 CostItemTier = Literal["essential", "economy", "standard", "premium"]
+PriceVerificationStatus = Literal[
+    "verified_supplier_quotation",
+    "verified_published_price",
+    "published_online_price",
+    "government_reference_rate",
+    "researched_published_price",
+    "indicative_estimate",
+]
+
+LiveVerificationStatus = Literal[
+    "grounded",
+    "crawl4ai_published",
+    "cached_grounded",
+    "grounding_quota_exceeded",
+    "not_configured",
+    "unavailable",
+    "not_requested",
+]
+
+
+class PriceSourceInfo(BaseModel):
+    """Transparent pricing source and verification evidence (never fabricated)."""
+
+    supplier_name: Optional[str] = None
+    product_reference: Optional[str] = None
+    source_url: Optional[str] = None
+    verification_status: PriceVerificationStatus = "indicative_estimate"
+    last_verified_date: Optional[str] = None
+    applicable_location: Optional[str] = None
 
 
 class RoomDimensions(BaseModel):
@@ -73,6 +102,16 @@ class CostBreakdownItem(BaseModel):
     basis_note: str
     tier: CostItemTier = "economy"
     is_optional: bool = False
+    is_upgrade: bool = False
+    specification: Optional[str] = None
+    quantity: float = Field(default=1.0, gt=0)
+    unit: str = "piece"
+    unit_price_inr: Optional[float] = Field(default=None, ge=0)
+    additional_cost_inr: float = Field(default=0.0, ge=0)
+    tax_or_delivery_inr: float = Field(default=0.0, ge=0)
+    rounding_adjustment_inr: float = 0.0
+    calculation_formula: Optional[str] = None
+    price_source: PriceSourceInfo = Field(default_factory=PriceSourceInfo)
 
 
 class BudgetAllocationItem(BaseModel):
@@ -101,6 +140,19 @@ class BudgetEvaluationResult(BaseModel):
     budget_validation_status: BudgetValidationStatus
     was_revised: bool = False
     revision_notes: List[str] = Field(default_factory=list)
+    use_remaining_budget: bool = False
+    pre_upgrade_estimated_cost_inr: Optional[float] = None
+    remaining_budget_used_inr: float = 0.0
+    can_use_remaining_budget: bool = False
+    upgrade_notes: List[str] = Field(default_factory=list)
+    location_city: Optional[str] = None
+    researched_prices_applied: int = 0
+    indicative_items_count: int = 0
+    source_validation_summary: Optional[str] = None
+    line_items_sum_matches_total: bool = True
+    live_verification_status: LiveVerificationStatus = "not_requested"
+    live_verification_message: Optional[str] = None
+    can_retry_verification: bool = False
     is_budget_compliant: bool
     assumptions_disclaimer: str
 
@@ -112,5 +164,24 @@ class BudgetEstimateRequest(BaseModel):
     dimensions: RoomDimensions
     budget_inr: float = Field(..., gt=0, le=50_000_000)
     design_style: Optional[str] = Field(default=None, min_length=2, max_length=80)
+    location_city: Optional[str] = Field(default=None, min_length=2, max_length=80)
     include_flooring_replacement: bool = False
     include_wardrobe_or_storage: bool = True
+    furniture_preferences: List[str] = Field(default_factory=list, max_length=20)
+    additional_instructions: Optional[str] = Field(default=None, max_length=1000)
+    use_remaining_budget: bool = Field(
+        default=False,
+        description="When true, intelligently reinvest remaining budget into customer-aligned upgrades without exceeding budget_inr.",
+    )
+    use_researched_prices: bool = Field(
+        default=True,
+        description="When true, automatically use cached or live Google Search-grounded published prices for location_city.",
+    )
+    auto_research_prices: bool = Field(
+        default=True,
+        description="When true, automatically attempt Gemini Google Search grounding if no fresh city records are cached.",
+    )
+    force_retry_research: bool = Field(
+        default=False,
+        description="When true, bypass the short cooldown after a quota error to retry live price verification.",
+    )

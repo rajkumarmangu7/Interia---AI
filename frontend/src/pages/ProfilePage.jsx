@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LogOut, Save, UserCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { usersApi } from '../api/endpoints';
 import { formatApiError, formatDateTime } from '../utils/formatters';
 import StatusAlert from '../components/StatusAlert';
 
 export default function ProfilePage() {
   const { user, logout, updateProfile } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const [profile, setProfile] = useState(user);
@@ -40,7 +42,7 @@ export default function ProfilePage() {
     try {
       const updated = await updateProfile(fullName.trim());
       setProfile(updated);
-      setStatus({ type: 'success', message: 'Profile updated successfully.' });
+      setStatus({ type: 'success', message: t('profile.updatedSuccess') });
     } catch (err) {
       setStatus({ type: 'error', message: formatApiError(err) });
     } finally {
@@ -59,10 +61,10 @@ export default function ProfilePage() {
       <div className="mb-8 pb-6 border-b border-[#C7C5C0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#706F6C] mb-1.5">
-            account preferences
+            {t('profile.eyebrow')}
           </p>
-          <h1 className="font-display text-4xl font-extrabold tracking-[-0.04em] text-[#343434]">
-            profile
+          <h1 className="font-display text-4xl font-extrabold tracking-[-0.03em] text-[#343434]">
+            {t('profile.title')}
           </h1>
         </div>
 
@@ -73,7 +75,7 @@ export default function ProfilePage() {
           className="inline-flex items-center gap-2 border border-[#343434] px-4 py-2.5 text-xs uppercase tracking-[0.1em] text-[#343434] hover:bg-[#343434] hover:text-white transition-colors cursor-pointer self-start"
         >
           <LogOut className="w-3.5 h-3.5" />
-          <span>{loggingOut ? 'revoking token...' : 'sign out'}</span>
+          <span>{loggingOut ? t('profile.revokingToken') : t('profile.signOut')}</span>
         </button>
       </div>
 
@@ -91,12 +93,12 @@ export default function ProfilePage() {
         >
           <h2 className="font-display text-lg font-bold text-[#242423] flex items-center gap-2">
             <UserCheck className="w-4 h-4" />
-            <span>Personal Details</span>
+            <span>{t('profile.personalDetails')}</span>
           </h2>
 
           <div>
             <label className="block text-[11px] uppercase tracking-[0.1em] text-[#5B5A57] mb-2">
-              Full Name
+              {t('profile.fullName')}
             </label>
             <input
               type="text"
@@ -111,7 +113,7 @@ export default function ProfilePage() {
 
           <div>
             <label className="block text-[11px] uppercase tracking-[0.1em] text-[#5B5A57] mb-2">
-              Email (Read-Only)
+              {t('profile.emailReadOnly')}
             </label>
             <input
               type="email"
@@ -127,29 +129,31 @@ export default function ProfilePage() {
             className="bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-[#F5F4F2] text-xs uppercase tracking-[0.12em] px-6 py-3 inline-flex items-center gap-2 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{saving ? 'saving...' : 'save changes'}</span>
+            <span>{saving ? t('common.saving') : t('profile.saveChanges')}</span>
           </button>
         </form>
 
         <div className="md:col-span-5 bg-[#EAE9E6] border border-[#C7C5C0] p-7 space-y-4">
-          <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">Session Metadata</p>
+          <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">
+            {t('profile.sessionMetadata')}
+          </p>
           <div className="space-y-3 text-sm">
             <div className="pb-3 border-b border-[#C7C5C0]">
-              <span className="block text-[11px] text-[#706F6C]">User ID</span>
+              <span className="block text-[11px] text-[#706F6C]">{t('profile.userId')}</span>
               <span className="font-mono text-xs text-[#242423] break-all">{profile?.id || '—'}</span>
             </div>
             <div className="pb-3 border-b border-[#C7C5C0]">
-              <span className="block text-[11px] text-[#706F6C]">Account Status</span>
+              <span className="block text-[11px] text-[#706F6C]">{t('profile.accountStatus')}</span>
               <span className="text-xs font-semibold uppercase tracking-wider text-[#1E462B]">
-                {profile?.is_active ? 'Active · JWT Bearer' : 'Inactive'}
+                {profile?.is_active ? t('profile.activeJwt') : t('profile.inactive')}
               </span>
             </div>
             <div className="pb-3 border-b border-[#C7C5C0]">
-              <span className="block text-[11px] text-[#706F6C]">Member Since</span>
+              <span className="block text-[11px] text-[#706F6C]">{t('profile.memberSince')}</span>
               <span className="text-xs text-[#242423]">{formatDateTime(profile?.created_at)}</span>
             </div>
             <div>
-              <span className="block text-[11px] text-[#706F6C]">Last Updated</span>
+              <span className="block text-[11px] text-[#706F6C]">{t('profile.lastUpdated')}</span>
               <span className="text-xs text-[#242423]">{formatDateTime(profile?.updated_at)}</span>
             </div>
           </div>

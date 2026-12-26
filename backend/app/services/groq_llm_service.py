@@ -27,6 +27,7 @@ from app.services.cost_estimation_service import (
     estimate_renovation_budget,
     parse_budget_inr,
 )
+from app.services.gemini_pricing_service import gemini_pricing_service
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.logger import get_logger
 from app.utils.tls import inject_system_truststore
@@ -100,10 +101,18 @@ def _build_user_prompt(
     if budget_evaluation is not None:
         lines = [
             f"- {item.category}: {item.item} (~Rs. {item.estimated_cost_inr:,.0f})"
+            + (" [UPGRADE FROM REMAINING BUDGET]" if item.is_upgrade else "")
             for item in budget_evaluation.item_breakdown
         ]
         if budget_evaluation.revision_notes:
             lines.append("Revisions applied: " + " | ".join(budget_evaluation.revision_notes))
+        if budget_evaluation.upgrade_notes:
+            lines.append("Upgrades funded by remaining budget: " + " | ".join(budget_evaluation.upgrade_notes))
+        lines.append(
+            f"Final Estimated Total: Rs. {budget_evaluation.total_estimated_cost_inr:,.0f} "
+            f"(Remaining Buffer: Rs. {budget_evaluation.remaining_budget_inr:,.0f}, "
+            f"Tier: {budget_evaluation.budget_tier}, Status: {budget_evaluation.budget_validation_status})"
+        )
         cost_summary = "\n".join(lines)
 
     analysis_json = (
@@ -146,6 +155,8 @@ class GroqLLMService:
     def generate_recommendations(
         self,
         payload: RecommendationRequest,
+        db: Any = None,
+        user_id: str = "system",
     ) -> tuple[DesignRecommendationsResult, str, Optional[BudgetEvaluationResult], Optional[float]]:
         """Generate and validate structured budget-based interior design recommendations."""
         settings = get_settings()
@@ -158,12 +169,38 @@ class GroqLLMService:
 
         budget_evaluation: Optional[BudgetEvaluationResult] = None
         if resolved_budget_inr is not None and payload.dimensions is not None:
+            researched_map = None
+            live_status = "not_requested"
+            live_msg = None
+            can_retry = False
+            if db is not None and payload.location_city:
+                researched_map, live_status, live_msg, can_retry = (
+                    gemini_pricing_service.resolve_city_prices_automatically(
+                        db=db,
+                        city=payload.location_city,
+                        room_type=payload.room_type,
+                        user_id=user_id,
+                        auto_research=True,
+                        force_retry=False,
+                    )
+                )
+            elif db is not None:
+                # Fall back to cached national online catalog prices if any exist without forcing a city
+                live_msg = "Enter a project city to match city-specific and published online prices."
             budget_evaluation = estimate_renovation_budget(
                 room_type=payload.room_type,
                 dimensions=payload.dimensions,
                 budget_inr=resolved_budget_inr,
                 include_flooring_replacement=payload.include_flooring_replacement,
                 include_wardrobe_or_storage=payload.include_wardrobe_or_storage,
+                furniture_preferences=payload.furniture_preferences,
+                additional_instructions=payload.additional_instructions,
+                use_remaining_budget=payload.use_remaining_budget,
+                location_city=payload.location_city,
+                researched_prices=researched_map,
+                live_verification_status=live_status,
+                live_verification_message=live_msg,
+                can_retry_verification=can_retry,
             )
 
         user_prompt = _build_user_prompt(

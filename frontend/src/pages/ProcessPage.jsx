@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw, Server } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { imageGenApi, systemApi } from '../api/endpoints';
 
 export default function ProcessPage() {
   const { isAuthenticated, health, refreshHealth } = useAuth();
+  const { t } = useLanguage();
   const [rootInfo, setRootInfo] = useState(null);
   const [imgGenStatus, setImgGenStatus] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -33,10 +35,10 @@ export default function ProcessPage() {
       <div className="mb-10 pb-6 border-b border-[#C7C5C0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#706F6C] mb-1.5">
-            system &amp; methodology
+            {t('process.eyebrow')}
           </p>
-          <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.04em] text-[#343434]">
-            process
+          <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.03em] text-[#343434]">
+            {t('process.title')}
           </h1>
         </div>
         <button
@@ -46,53 +48,53 @@ export default function ProcessPage() {
           className="inline-flex items-center gap-2 border border-[#343434] px-4 py-2.5 text-xs uppercase tracking-[0.1em] hover:bg-[#343434] hover:text-white transition-colors cursor-pointer self-start"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          <span>refresh diagnostics</span>
+          <span>{t('process.refreshBtn')}</span>
         </button>
       </div>
 
-      {/* Live Backend Diagnostics */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-12">
         <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6">
-          <p className="text-[11px] uppercase tracking-wider text-[#706F6C] mb-2">FastAPI &amp; MongoDB</p>
+          <p className="text-[11px] uppercase tracking-wider text-[#706F6C] mb-2">
+            {t('process.fastapiMongo')}
+          </p>
           <p className="font-display text-xl font-bold text-[#242423] mb-1">
-            {health?.status ? health.status.toUpperCase() : 'CHECKING...'}
+            {health?.status ? health.status.toUpperCase() : t('common.checking').toUpperCase()}
           </p>
           <p className="text-xs text-[#5B5A57]">
-            Database: <span className="font-medium text-[#242423]">{health?.database || 'unknown'}</span>
+            {t('process.database')}:{' '}
+            <span className="font-medium text-[#242423]">{health?.database || 'unknown'}</span>
             {rootInfo?.version ? ` · API v${rootInfo.version}` : ''}
           </p>
         </div>
 
         <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6">
-          <p className="text-[11px] uppercase tracking-wider text-[#706F6C] mb-2">Groq Vision &amp; LLM</p>
+          <p className="text-[11px] uppercase tracking-wider text-[#706F6C] mb-2">
+            {t('process.groqTitle')}
+          </p>
           <p className="font-display text-xl font-bold text-[#242423] mb-1">
-            {health?.groq_configured ? 'CONFIGURED' : 'KEY MISSING'}
+            {health?.groq_configured ? t('process.configured') : t('process.keyMissing')}
           </p>
-          <p className="text-xs text-[#5B5A57]">
-            Powers room element extraction (<code className="font-mono">POST /api/analysis/room</code>) and structured design plans (<code className="font-mono">POST /api/design/recommendations</code>).
-          </p>
+          <p className="text-xs text-[#5B5A57]">{t('process.groqDesc')}</p>
         </div>
 
         <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6">
           <p className="text-[11px] uppercase tracking-wider text-[#706F6C] mb-2">
-            Image Redesign ({health?.image_gen_provider || 'cloudflare'})
+            {t('process.imageRedesign', { provider: health?.image_gen_provider || 'cloudflare' })}
           </p>
           <p className="font-display text-xl font-bold text-[#242423] mb-1">
-            {health?.image_gen_configured ? 'READY' : 'UNCONFIGURED'}
+            {health?.image_gen_configured ? t('process.ready') : t('process.unconfigured')}
           </p>
           <p className="text-xs text-[#5B5A57]">
-            {imgGenStatus?.message ||
-              'Uses Cloudflare Workers AI free-tier FLUX.2 image-to-image redesign.'}
+            {imgGenStatus?.message || t('process.imageRedesignFallback')}
           </p>
         </div>
       </div>
 
-      {/* Required Env Vars if unconfigured */}
       {imgGenStatus && !imgGenStatus.configured && (
         <div className="mb-12 bg-[#F6F1E4] border border-[#C9B37D] p-6">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#5E4713] mb-2">
             <Server className="w-4 h-4" />
-            <span>Image Generation Setup Required</span>
+            <span>{t('process.setupRequired')}</span>
           </div>
           <p className="text-sm text-[#5E4713] mb-3">{imgGenStatus.message}</p>
           <div className="flex flex-wrap gap-2">
@@ -108,46 +110,40 @@ export default function ProcessPage() {
         </div>
       )}
 
-      {/* Architectural Pipeline Breakdown */}
       <div className="space-y-4">
         <p className="text-[11px] uppercase tracking-[0.14em] text-[#706F6C]">
-          end-to-end technical pipeline
+          {t('process.pipelineEyebrow')}
         </p>
         {[
           {
             num: '01',
             endpoint: 'POST /api/uploads/room-image',
-            title: 'Image Validation & Storage',
-            detail:
-              'Verifies extension, MIME header, file size limit, and Pillow image integrity before storing under /media/uploads and indexing metadata in MongoDB.',
+            titleKey: 'process.s1Title',
+            detailKey: 'process.s1Detail',
           },
           {
             num: '02',
             endpoint: 'POST /api/analysis/room',
-            title: 'Groq Vision Structural Audit',
-            detail:
-              'Encodes the uploaded room photo and extracts structured lists of furniture, flooring, walls, doors, windows, lighting, decorations, palette, and improvement notes.',
+            titleKey: 'process.s2Title',
+            detailKey: 'process.s2Detail',
           },
           {
             num: '03',
-            endpoint: 'POST /api/design/recommendations',
-            title: 'Groq LLM Design Plan',
-            detail:
-              'Synthesizes room dimensions, style aesthetic, preferred colors, furniture preferences, and budget into wall paint hex swatches, item recommendations, placement, and budget guidance.',
+            endpoint: 'POST /api/design/recommendations · /estimate-budget',
+            titleKey: 'process.s3Title',
+            detailKey: 'process.s3Detail',
           },
           {
             num: '04',
             endpoint: 'POST /api/similarity/search · /reindex',
-            title: 'CLIP + FAISS Visual Similarity',
-            detail:
-              'Embeds your room using openai/clip-vit-base-patch32 and searches an IndexFlatIP cosine-similarity index over curated interior references.',
+            titleKey: 'process.s4Title',
+            detailKey: 'process.s4Detail',
           },
           {
             num: '05',
             endpoint: 'POST /api/design/generate-image · /api/designs',
-            title: 'FLUX.2 Img2Img Redesign & Project Persistence',
-            detail:
-              'Generates a transformed room photo at configurable strength (0.10–0.95) and saves the complete design dossier to your MongoDB account.',
+            titleKey: 'process.s5Title',
+            detailKey: 'process.s5Detail',
           },
         ].map((item) => (
           <div
@@ -156,10 +152,12 @@ export default function ProcessPage() {
           >
             <div className="md:col-span-4">
               <span className="text-[11px] font-semibold text-[#706F6C] block mb-1">{item.num}</span>
-              <h3 className="font-display text-lg font-bold text-[#242423]">{item.title}</h3>
+              <h3 className="font-display text-lg font-bold text-[#242423]">{t(item.titleKey)}</h3>
               <code className="text-[11px] text-[#5B5A57] mt-1 block">{item.endpoint}</code>
             </div>
-            <p className="md:col-span-8 text-sm leading-relaxed text-[#4E4D4A]">{item.detail}</p>
+            <p className="md:col-span-8 text-sm leading-relaxed text-[#4E4D4A]">
+              {t(item.detailKey)}
+            </p>
           </div>
         ))}
       </div>

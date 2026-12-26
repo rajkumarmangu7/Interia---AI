@@ -17,6 +17,7 @@ USERS_COLLECTION = "users"
 DESIGNS_COLLECTION = "designs"
 UPLOADED_IMAGES_COLLECTION = "uploaded_images"
 REVOKED_TOKENS_COLLECTION = "revoked_tokens"
+PRICING_RESEARCH_COLLECTION = "pricing_research"
 
 
 class MongoDBManager:
@@ -111,6 +112,10 @@ class MongoDBManager:
         db[REVOKED_TOKENS_COLLECTION].create_index(
             [("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_revoked_expires"
         )
+        db[PRICING_RESEARCH_COLLECTION].create_index(
+            [("city_normalized", ASCENDING), ("category", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_pricing_city_cat_created",
+        )
 
 
 mongo_manager = MongoDBManager()
@@ -135,3 +140,7 @@ def get_uploads_collection(db: Optional[Database] = None) -> Collection:
 
 def get_revoked_tokens_collection(db: Optional[Database] = None) -> Collection:
     return (db if db is not None else get_database())[REVOKED_TOKENS_COLLECTION]
+
+
+def get_pricing_research_collection(db: Optional[Database] = None) -> Collection:
+    return (db if db is not None else get_database())[PRICING_RESEARCH_COLLECTION]

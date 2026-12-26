@@ -2,17 +2,20 @@ import { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { FolderKanban, Menu, Search, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import LanguageSwitcher from './LanguageSwitcher';
 
 const NAV_LINKS = [
-  { to: '/', label: 'home', end: true },
-  { to: '/studio', label: 'studio' },
-  { to: '/gallery', label: 'similarity' },
-  { to: '/projects', label: 'projects' },
-  { to: '/process', label: 'process' },
+  { to: '/', labelKey: 'nav.home', end: true },
+  { to: '/studio', labelKey: 'nav.studio' },
+  { to: '/gallery', labelKey: 'nav.similarity' },
+  { to: '/projects', labelKey: 'nav.projects' },
+  { to: '/process', labelKey: 'nav.process' },
 ];
 
 export default function Layout({ children }) {
   const { isAuthenticated, user, savedCount } = useAuth();
+  const { t } = useLanguage();
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -45,28 +48,30 @@ export default function Layout({ children }) {
                 }`
               }
             >
-              {item.label}
+              {t(item.labelKey)}
             </NavLink>
           ))}
         </nav>
 
         {/* Right Utility Icons */}
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <LanguageSwitcher variant="header" />
+
           <button
             type="button"
             onClick={() => navigate('/gallery')}
-            title="Visual similarity search"
+            title={t('nav.searchTooltip')}
             className="p-1.5 text-[#343434] hover:text-[#000000] transition-colors cursor-pointer"
-            aria-label="Visual similarity search"
+            aria-label={t('nav.searchTooltip')}
           >
             <Search className="w-[18px] h-[18px]" strokeWidth={1.6} />
           </button>
 
           <Link
             to="/projects"
-            title="Saved design projects"
+            title={t('nav.projectsTooltip')}
             className="relative p-1.5 text-[#343434] hover:text-[#000000] transition-colors"
-            aria-label="Saved design projects"
+            aria-label={t('nav.projectsTooltip')}
           >
             <FolderKanban className="w-[18px] h-[18px]" strokeWidth={1.6} />
             {savedCount > 0 && (
@@ -79,9 +84,9 @@ export default function Layout({ children }) {
           <Link
             to={isAuthenticated ? '/profile' : '/auth'}
             state={!isAuthenticated ? { from: location } : undefined}
-            title={isAuthenticated ? user?.full_name || 'Profile' : 'Sign in'}
+            title={isAuthenticated ? user?.full_name || t('nav.profileTooltip') : t('nav.signInTooltip')}
             className="flex items-center gap-2 p-1.5 text-[#343434] hover:text-[#000000] transition-colors"
-            aria-label="Account"
+            aria-label={t('nav.accountLabel')}
           >
             <User className="w-[18px] h-[18px]" strokeWidth={1.6} />
             {isAuthenticated && (
@@ -95,7 +100,7 @@ export default function Layout({ children }) {
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
             className="md:hidden p-1.5 text-[#343434]"
-            aria-label="Toggle menu"
+            aria-label={t('nav.toggleMenu')}
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -115,7 +120,7 @@ export default function Layout({ children }) {
                 `text-sm py-1 ${isActive ? 'font-semibold text-[#242423]' : 'text-[#666563]'}`
               }
             >
-              {item.label}
+              {t(item.labelKey)}
             </NavLink>
           ))}
         </div>

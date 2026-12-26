@@ -1,0 +1,29 @@
+# Lightweight production dependencies for Render Free Tier (512 MB RAM).
+# Note: torch/transformers (live CLIP encoding) and crawl4ai/Playwright (live scraping)
+# are excluded here because their wheels + runtime exceed Render Free's 512 MB RAM limit.
+# Previously researched MongoDB Atlas pricing records and all Groq/Gemini/Cloudflare APIs work normally.
+# For full live CLIP + Crawl4AI on Render, upgrade to >= 2 GB RAM and use requirements.txt.
+
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+python-multipart>=0.0.12
+
+pydantic>=2.9.0,<3.0.0
+pydantic-settings>=2.6.0,<3.0.0
+email-validator>=2.2.0
+python-dotenv>=1.0.1
+
+pymongo>=4.10.0,<5.0.0
+
+PyJWT>=2.9.0,<3.0.0
+bcrypt>=4.2.0,<5.0.0
+
+groq>=0.13.0
+google-genai>=1.0.0
+httpx>=0.27.0,<1.0.0
+beautifulsoup4>=4.12.0
+lxml>=5.3.0
+
+Pillow>=11.0.0
+numpy>=1.26.0
+faiss-cpu>=1.9.0

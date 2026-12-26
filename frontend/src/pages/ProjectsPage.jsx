@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, FolderKanban, Plus, Search, Trash2 } from 'lucide-react';
 import { designsApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
-import { formatApiError, formatDate, resolveMediaUrl } from '../utils/formatters';
+import { useLanguage } from '../context/LanguageContext';
+import { formatApiError, formatDate, formatINR, resolveMediaUrl } from '../utils/formatters';
 import StatusAlert from '../components/StatusAlert';
 
 export default function ProjectsPage() {
   const { setSavedCount } = useAuth();
+  const { t, translateRoom, translateStyle } = useLanguage();
   const [designs, setDesigns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -33,14 +35,14 @@ export default function ProjectsPage() {
   }, []);
 
   const handleDelete = async (id, name) => {
-    if (!window.confirm(`Delete "${name}" permanently?`)) return;
+    if (!window.confirm(t('projects.deleteConfirm', { name }))) return;
     setDeletingId(id);
     try {
       await designsApi.remove(id);
       const next = designs.filter((d) => d.id !== id);
       setDesigns(next);
       setSavedCount(next.length);
-      setAlert({ type: 'success', message: `Deleted "${name}".` });
+      setAlert({ type: 'success', message: t('projects.deletedMsg', { name }) });
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
     } finally {
@@ -65,10 +67,10 @@ export default function ProjectsPage() {
       <div className="mb-8 pb-6 border-b border-[#C7C5C0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#706F6C] mb-1.5">
-            saved interior portfolio ({designs.length})
+            {t('projects.eyebrow', { count: designs.length })}
           </p>
-          <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.04em] text-[#343434]">
-            projects
+          <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.03em] text-[#343434]">
+            {t('projects.title')}
           </h1>
         </div>
 
@@ -79,7 +81,7 @@ export default function ProjectsPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter by title, room, style..."
+              placeholder={t('projects.filterPlaceholder')}
               className="bg-[#F5F4F2] border border-[#C7C5C0] pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-[#343434]"
             />
           </div>
@@ -88,7 +90,7 @@ export default function ProjectsPage() {
             className="bg-[#343434] hover:bg-[#222221] text-white text-xs uppercase tracking-[0.1em] px-5 py-2.5 inline-flex items-center gap-2"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>new project</span>
+            <span>{t('projects.newProject')}</span>
           </Link>
         </div>
       </div>
@@ -102,23 +104,20 @@ export default function ProjectsPage() {
 
       {loading ? (
         <div className="py-16 text-center text-xs uppercase tracking-widest text-[#706F6C]">
-          Loading saved projects...
+          {t('projects.loading')}
         </div>
       ) : filtered.length === 0 ? (
         <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-12 text-center space-y-4">
           <FolderKanban className="w-8 h-8 mx-auto text-[#706F6C]" strokeWidth={1.4} />
           <h2 className="font-display text-xl font-bold text-[#242423]">
-            {designs.length === 0 ? 'No saved design projects yet' : 'No projects match your filter'}
+            {designs.length === 0 ? t('projects.emptyTitle') : t('projects.noFilterMatch')}
           </h2>
-          <p className="text-sm text-[#5B5A57] max-w-md mx-auto">
-            Create an analysis, AI recommendation plan, or room redesign inside the Studio and save
-            it here for ongoing iteration.
-          </p>
+          <p className="text-sm text-[#5B5A57] max-w-md mx-auto">{t('projects.emptyDesc')}</p>
           <Link
             to="/studio"
             className="inline-flex items-center gap-2 bg-[#343434] text-white text-xs uppercase tracking-[0.12em] px-6 py-3"
           >
-            <span>launch studio</span>
+            <span>{t('projects.launchStudio')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
@@ -146,21 +145,23 @@ export default function ProjectsPage() {
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-xs uppercase tracking-widest text-[#706F6C]">
-                        No preview image
+                        {t('projects.noPreview')}
                       </div>
                     )}
                     {item.generated_image_url && (
                       <span className="absolute top-3 right-3 bg-[#343434] text-white text-[10px] uppercase tracking-wider px-2 py-0.5">
-                        ai rendered
+                        {t('projects.aiRendered')}
                       </span>
                     )}
                   </Link>
 
                   <div className="p-5">
                     <p className="text-[11px] uppercase tracking-wider text-[#706F6C] mb-1">
-                      {item.room_details?.room_type || 'Room'}
+                      {item.room_details?.room_type
+                        ? translateRoom(item.room_details.room_type)
+                        : t('projects.roomFallback')}
                       {item.design_preferences?.design_style
-                        ? ` · ${item.design_preferences.design_style}`
+                        ? ` · ${translateStyle(item.design_preferences.design_style)}`
                         : ''}
                     </p>
                     <Link
@@ -170,7 +171,17 @@ export default function ProjectsPage() {
                       {item.project_name}
                     </Link>
                     <p className="text-xs text-[#6E6D6A] mt-1">
-                      Updated {formatDate(item.updated_at)}
+                      {t('projects.updated', { date: formatDate(item.updated_at) })}
+                      {(item.design_preferences?.budget_inr || item.room_details?.budget_inr) && (
+                        <>
+                          {' · '}
+                          <span className="font-mono text-[#242423]">
+                            {formatINR(
+                              item.design_preferences?.budget_inr || item.room_details?.budget_inr
+                            )}
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -181,13 +192,13 @@ export default function ProjectsPage() {
                       to={`/projects/${item.id}`}
                       className="font-semibold text-[#242423] hover:underline"
                     >
-                      inspect
+                      {t('projects.inspect')}
                     </Link>
                     <Link
                       to={`/studio?designId=${item.id}`}
                       className="text-[#5B5A57] hover:text-[#242423]"
                     >
-                      open in studio
+                      {t('projects.openInStudio')}
                     </Link>
                   </div>
                   <button
@@ -195,7 +206,7 @@ export default function ProjectsPage() {
                     disabled={deletingId === item.id}
                     onClick={() => handleDelete(item.id, item.project_name)}
                     className="text-[#706F6C] hover:text-[#B91C1C] p-1 cursor-pointer"
-                    title="Delete project"
+                    title={t('projects.deleteTooltip')}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

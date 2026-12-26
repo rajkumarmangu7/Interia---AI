@@ -1,13 +1,17 @@
 import { useRef, useState } from 'react';
 import { MoveHorizontal } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 
 export default function BeforeAfterSlider({
   beforeUrl,
   afterUrl,
-  beforeLabel = 'original room',
-  afterLabel = 'ai redesign',
+  beforeLabel,
+  afterLabel,
   className = '',
 }) {
+  const { t } = useLanguage();
+  const resolvedBeforeLabel = beforeLabel || t('common.originalRoom');
+  const resolvedAfterLabel = afterLabel || t('common.aiRedesign');
   const containerRef = useRef(null);
   const [position, setPosition] = useState(50);
   const [dragging, setDragging] = useState(false);
@@ -38,7 +42,7 @@ export default function BeforeAfterSlider({
       {/* After Image (Full Background) */}
       <img
         src={afterUrl}
-        alt={afterLabel}
+        alt={resolvedAfterLabel}
         className="w-full h-full object-cover block pointer-events-none"
         draggable={false}
       />
@@ -50,7 +54,7 @@ export default function BeforeAfterSlider({
       >
         <img
           src={beforeUrl}
-          alt={beforeLabel}
+          alt={resolvedBeforeLabel}
           className="h-full max-w-none object-cover block"
           style={{
             width: containerRef.current ? `${containerRef.current.offsetWidth}px` : '100%',
@@ -71,10 +75,10 @@ export default function BeforeAfterSlider({
 
       {/* Corner Labels */}
       <span className="absolute top-3 left-3 px-2.5 py-1 bg-[#242423]/80 text-[#F5F4F2] text-[11px] tracking-wide uppercase pointer-events-none">
-        {beforeLabel}
+        {resolvedBeforeLabel}
       </span>
       <span className="absolute top-3 right-3 px-2.5 py-1 bg-white/90 text-[#242423] text-[11px] tracking-wide uppercase font-medium pointer-events-none">
-        {afterLabel}
+        {resolvedAfterLabel}
       </span>
     </div>
   );

@@ -39,6 +39,17 @@ export const recommendationsApi = {
   generate: (payload) => apiRequest('/api/design/recommendations', { method: 'POST', body: payload }),
 };
 
+export const budgetApi = {
+  estimate: (payload) => apiRequest('/api/design/estimate-budget', { method: 'POST', body: payload }),
+};
+
+export const pricingApi = {
+  getStatus: () => apiRequest('/api/pricing/status'),
+  research: (payload) => apiRequest('/api/pricing/research', { method: 'POST', body: payload }),
+  getRecords: (city) =>
+    apiRequest(`/api/pricing/records?city=${encodeURIComponent(city)}`),
+};
+
 export const similarityApi = {
   search: (payload) => apiRequest('/api/similarity/search', { method: 'POST', body: payload }),
   reindex: () => apiRequest('/api/similarity/reindex', { method: 'POST' }),

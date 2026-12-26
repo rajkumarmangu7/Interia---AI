@@ -46,58 +46,254 @@ INVALID_ROUTE_ERROR_CODES = {7003}
 MAX_INPUT_IMAGE_DIMENSION = 511
 _ACCOUNT_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 
+# Style-specific visual cues so FLUX.2 produces unmistakably distinct redesigns
+# of the exact same room when the user switches styles.
+STYLE_VISUAL_GUIDES = {
+    "modern": (
+        "clean geometric silhouettes, smooth matte neutral walls with one bold charcoal or muted-accent wall, "
+        "sleek straight-lined furniture, matte black or brushed metal hardware, minimalist pendant or track lighting"
+    ),
+    "contemporary": (
+        "soft curved furniture edges, layered warm taupe/greige/ivory tones, subtle textured fabrics, "
+        "sleek modern lighting fixtures, crisp balanced styling with a focal artwork"
+    ),
+    "minimalist": (
+        "uncluttered serene space, crisp warm white or soft alabaster walls, low-profile handleless furniture, "
+        "hidden storage, plain monochrome linen/cotton textiles, restrained single focal decor piece"
+    ),
+    "scandinavian": (
+        "bright airy chalk-white and pale grey walls, light natural oak/birch timber furniture with tapered legs, "
+        "cozy pale linen and knit throws, soft woven neutral rug, gentle diffused daylight and leafy plant"
+    ),
+    "industrial": (
+        "moody concrete-grey or limewash accent wall, dark charcoal steel frames paired with raw distressed timber, "
+        "exposed matte black bulb/track fixtures, dark olive/tan/rust textiles, rugged utilitarian charm"
+    ),
+    "traditional indian": (
+        "warm terracotta/cream/ochre Indian palette, carved dark teak or sheesham wood furniture accents, "
+        "handloom block-printed cotton cushions and curtains, brass diya/pendant lamp warmth, dhurrie rug"
+    ),
+    "modern indian": (
+        "contemporary Indian home warmth: earthy sage/terracotta/warm ivory walls, sleek teak-toned wood with "
+        "woven cane accents, handloom cotton drapery and cushions, warm brass-finish lighting, potted indoor plant"
+    ),
+    "japandi": (
+        "calm fusion of Japanese and Nordic design: warm greige/stone plaster walls, low-profile natural oak/ash "
+        "furniture, slatted wood touches, muted beige/charcoal linen textiles, warm paper/dome lantern glow"
+    ),
+    "bohemian": (
+        "relaxed layered textures, warm earthy ivory and terracotta tones, rattan/cane accents, macrame or woven "
+        "wall hangings, patterned cotton cushions, cozy layered rug, abundant potted indoor plants"
+    ),
+    "rustic": (
+        "warm textured limewash or cream plaster walls, natural reclaimed wood grain furniture, rough-woven jute "
+        "and linen fabrics, matte iron accents, earthy brown/olive/sand tones, cozy warm lighting"
+    ),
+    "mid-century modern": (
+        "clean tapered wooden legs, walnut-toned low-profile furniture, warm mustard/olive/teal accents against "
+        "crisp off-white walls, retro geometric pendant or tripod floor lamp, bold framed graphic art"
+    ),
+    "art deco": (
+        "refined symmetrical lines, deep emerald/navy/charcoal accent against warm ivory walls, subtle brushed "
+        "brass trim, velvet or tailored upholstered textures, sculpted frosted-globe pendant lighting"
+    ),
+    "coastal": (
+        "breezy sunlit white and soft sand walls, muted ocean-blue and sage cotton textiles, light bleached wood "
+        "and woven cane seating, airy sheer white curtains, natural jute rug, relaxed uncluttered feel"
+    ),
+}
+
+BUDGET_VISUAL_FINISH_GUIDES = {
+    "ultra_budget": (
+        "Ultra-Budget / Essentials Only finish: basic matte distemper or plain emulsion paint, "
+        "simple flat-pack engineered wood or slim metal-frame fixtures and units, plain cotton soft textiles where appropriate, "
+        "basic warm LED batten or simple bulb fixtures, keep existing floor clean, clutter removed"
+    ),
+    "economy": (
+        "Economy / Value-Focused finish: fresh washable emulsion paint with one clean accent wall, "
+        "practical laminate engineered wood finishes, simple ready-made textiles where appropriate, "
+        "simple LED ceiling panel plus one affordable accent light, clean floor styling, 1-2 minimal accents"
+    ),
+    "mid_range": (
+        "Mid-Range / Balanced finish: rich matte emulsion with refined accent wall, modular laminate finishes "
+        "with warm wood grain and neat storage, layered modern textiles where appropriate, warm recessed LED downlights "
+        "with one simple pendant or task light, clean flooring finish, tasteful minimal decor"
+    ),
+    "premium": (
+        "Premium / High-Finish look: designer smooth emulsion with restrained accent feature wall, "
+        "refined hardwood or tailored finishes, bespoke cabinetry or upholstery appropriate to this room type, "
+        "layered warm architectural lighting with pendant and subtle cove glow, premium flooring finish, curated focal art"
+    ),
+}
+
+# Strict room-identity locks so FLUX.2 NEVER turns a kitchen into a bedroom,
+# a bedroom into a living room, or a living room into a kitchen/bedroom.
+ROOM_TYPE_LOCK_RULES = {
+    "kitchen": {
+        "canonical": "kitchen",
+        "keep": "strictly a working kitchen with the exact countertop layout, stove/hob position, sink, plumbing wall, chimney/hood, backsplash zone, base cabinets, and wall cabinets",
+        "replace": "cabinet shutter laminates/colours, cabinet handles, backsplash tiles, wall paint, countertop surface finish, under-cabinet/ceiling lighting, and neat kitchen counter styling",
+        "forbidden": "bed, mattress, pillows, bedding, bedroom, wardrobe, sofa, couch, sectional, TV lounge, living room seating, coffee table",
+    },
+    "bedroom": {
+        "canonical": "bedroom",
+        "keep": "strictly a bedroom sleeping space with the exact bed zone, wardrobe wall, door frame, windows, ceiling height, and camera perspective",
+        "replace": "wall paint colours, bed frame and headboard styling, bedding/sheets/cushions, wardrobe shutter finish, curtains, bedside lighting/ceiling fixtures, rug, and minimal bedroom wall decor",
+        "forbidden": "kitchen cabinets, stove, gas hob, sink, backsplash, countertop, chimney, sofa set, living room sectional, TV lounge hall, dining hall",
+    },
+    "living room": {
+        "canonical": "living room",
+        "keep": "strictly a living room lounge area with the exact seating zone, TV/media wall, door frame, windows, ceiling height, and camera perspective",
+        "replace": "wall paint colours, sofa upholstery and cushions, coffee table, media console finish, curtains, rug, ceiling/floor/pendant lighting, and minimal wall decor",
+        "forbidden": "bed, mattress, pillows, bedding, bedroom, wardrobe, kitchen cabinets, stove, gas hob, sink, backsplash, countertop, chimney",
+    },
+    "study room": {
+        "canonical": "study room",
+        "keep": "strictly a home study/work room with the exact desk wall, window position, door frame, ceiling height, and camera perspective",
+        "replace": "wall paint colours, study desk and ergonomic chair, wall shelving/bookcase finish, task and ceiling lighting, window blinds/curtains, and tidy desk styling",
+        "forbidden": "bed, mattress, bedding, bedroom, sofa set, living room lounge, kitchen cabinets, stove, gas hob, sink, countertop",
+    },
+    "dining room": {
+        "canonical": "dining room",
+        "keep": "strictly a dining room with the exact dining table zone, crockery/sideboard wall, door frame, windows, ceiling height, and camera perspective",
+        "replace": "wall paint colours, dining table and chairs, sideboard/crockery unit finish, pendant/ceiling lighting, curtains, and minimal table styling",
+        "forbidden": "bed, mattress, bedding, bedroom, sofa set, sectional couch, TV lounge, kitchen stove, gas hob, sink, wardrobe",
+    },
+    "bathroom": {
+        "canonical": "bathroom",
+        "keep": "strictly a bathroom with the exact vanity/sink, mirror wall, shower/wet zone, toilet position, door, window, and camera perspective",
+        "replace": "wall and floor tiles, vanity cabinet finish, mirror frame, warm mirror/ceiling lighting, fittings, and neat bathroom accessories",
+        "forbidden": "bed, mattress, bedroom, sofa, couch, living room, kitchen cabinets, stove, gas hob, dining table, wardrobe",
+    },
+}
+
+
+def _resolve_room_lock(room_type: str) -> dict:
+    rt = (room_type or "").strip().lower()
+    if "kitchen" in rt:
+        return ROOM_TYPE_LOCK_RULES["kitchen"]
+    if "bed" in rt:
+        return ROOM_TYPE_LOCK_RULES["bedroom"]
+    if "living" in rt or "hall" in rt or "lounge" in rt:
+        return ROOM_TYPE_LOCK_RULES["living room"]
+    if "study" in rt or "office" in rt or "work" in rt:
+        return ROOM_TYPE_LOCK_RULES["study room"]
+    if "dining" in rt:
+        return ROOM_TYPE_LOCK_RULES["dining room"]
+    if "bath" in rt or "washroom" in rt or "toilet" in rt:
+        return ROOM_TYPE_LOCK_RULES["bathroom"]
+    label = rt or "room"
+    return {
+        "canonical": label,
+        "keep": f"strictly the exact same {label} function, fixture placement, walls, doors, windows, ceiling height, and camera perspective",
+        "replace": f"wall paint colours, finishes, lighting fixtures, textiles, and {label}-appropriate furnishings",
+        "forbidden": "converting this space into a different room type, wrong-room furniture, unrelated appliances",
+    }
+
+
+def _strength_edit_instruction(strength: float, design_style: str, room_type: str) -> str:
+    """Translate the transformation strength slider into a strict, room-locked FLUX.2 edit instruction."""
+    lock = _resolve_room_lock(room_type)
+    canon = lock["canonical"]
+    if strength <= 0.35:
+        return (
+            f"Perform a subtle refresh of this EXACT uploaded {canon} photograph in {design_style} style: "
+            f"it MUST remain {lock['keep']}. Keep existing layout and main units in place, and gently update "
+            f"{lock['replace']}."
+        )
+    if strength <= 0.70:
+        return (
+            f"Redesign and restyle this EXACT uploaded {canon} photograph into a noticeably different "
+            f"{design_style} {canon}: it MUST remain {lock['keep']}. Do NOT change the room type. "
+            f"Keep the exact architectural shell, layout, doors, windows, and camera angle, and visibly "
+            f"REPLACE {lock['replace']}."
+        )
+    return (
+        f"Completely renovate this EXACT uploaded {canon} photograph into a bold, visibly transformed "
+        f"{design_style} {canon}: it MUST remain {lock['keep']}. NEVER turn this {canon} into a different "
+        f"room type. Keep the exact bare architectural shell, wall positions, ceiling height, door frame, "
+        f"window openings, fixture layout, and camera perspective, and FULLY REPLACE {lock['replace']}."
+    )
+
 
 def build_redesign_prompt(payload: ImageGenerationRequest) -> str:
-    """Compose a budget-aware, dimension-aware interior redesign prompt for Cloudflare FLUX.2."""
+    """Compose a room-locked, budget-aware redesign prompt for Cloudflare FLUX.2 [klein].
+
+    Enforces strict room-type preservation (e.g. a kitchen stays a kitchen, a bedroom stays
+    a bedroom, a living room stays a living room) while directing visible style, finish, and
+    budget-tier transformations on the exact uploaded room space.
+    """
+    lock = _resolve_room_lock(payload.room_type)
+    canon = lock["canonical"]
+
     parts: List[str] = [
-        f"Photorealistic {payload.design_style} interior redesign of this {payload.room_type},",
-        "preserving the exact room architecture, doors, windows, room dimensions, layout, and perspective.",
+        _strength_edit_instruction(payload.strength, payload.design_style, payload.room_type),
     ]
 
-    budget_constraints = build_budget_prompt_constraints(
-        budget_inr=payload.budget_inr,
-        evaluation=payload.budget_evaluation,
-        dimensions=payload.dimensions,
-    )
-    if budget_constraints:
-        parts.append(budget_constraints)
+    style_key = payload.design_style.strip().lower()
+    style_guide = STYLE_VISUAL_GUIDES.get(style_key)
+    if style_guide:
+        parts.append(f"{payload.design_style} visual direction applied strictly to this {canon}: {style_guide}.")
+    else:
+        parts.append(
+            f"{payload.design_style} visual direction applied strictly to this {canon}: distinctive "
+            f"{payload.design_style} wall finishes, {canon}-appropriate silhouettes, lighting fixtures, and cohesive styling."
+        )
 
-    if payload.preferred_colours:
-        parts.append(f"Color palette: {', '.join(payload.preferred_colours)}.")
-
-    if payload.recommendations:
-        rec = payload.recommendations
-        if rec.wall_colours:
-            wall_desc = ", ".join(f"{c.color_name} ({c.role})" for c in rec.wall_colours[:4])
-            parts.append(f"Walls: {wall_desc}.")
-        if rec.furniture:
-            furn_desc = ", ".join(f.item for f in rec.furniture[:5])
-            parts.append(f"Practical furniture sized for the room: {furn_desc}.")
-        if rec.lighting:
-            light_desc = ", ".join(item.item for item in rec.lighting[:3])
-            parts.append(f"Lighting: {light_desc}.")
-        if rec.curtains:
-            curtain_desc = ", ".join(c.item for c in rec.curtains[:2])
-            parts.append(f"Window treatments: {curtain_desc}.")
-        if rec.flooring:
-            floor_desc = ", ".join(f.item for f in rec.flooring[:2])
-            parts.append(f"Flooring: {floor_desc}.")
-        if rec.decorations:
-            decor_desc = ", ".join(d.item for d in rec.decorations[:3])
-            parts.append(f"Decorations: {decor_desc}.")
-
-    if payload.custom_prompt:
-        parts.append(payload.custom_prompt.strip())
-
-    # Explicitly exclude luxury cues on low-budget requests
-    effective_tier = None
+    effective_tier: Optional[str] = None
     if payload.budget_evaluation is not None:
         effective_tier = payload.budget_evaluation.budget_tier
     elif payload.budget_inr is not None:
         area = payload.dimensions.floor_area_sqft if payload.dimensions else 120.0
         effective_tier = determine_budget_tier(payload.budget_inr, area)
 
-    neg_parts = []
+    if payload.dimensions:
+        parts.append(f"Room dimensions: {payload.dimensions.format_summary()}.")
+    if payload.budget_inr is not None and effective_tier is not None:
+        parts.append(f"Budget constraint: Rs. {payload.budget_inr:,.0f} INR ({BUDGET_VISUAL_FINISH_GUIDES[effective_tier]}).")
+    elif payload.budget_inr is not None or payload.budget_evaluation is not None or payload.dimensions is not None:
+        budget_constraints = build_budget_prompt_constraints(
+            budget_inr=payload.budget_inr,
+            evaluation=payload.budget_evaluation,
+            dimensions=payload.dimensions,
+        )
+        if budget_constraints:
+            parts.append(budget_constraints)
+
+    if payload.preferred_colours:
+        parts.append(f"New colour palette to apply: {', '.join(payload.preferred_colours)}.")
+
+    if payload.recommendations:
+        rec = payload.recommendations
+        if rec.wall_colours:
+            wall_desc = ", ".join(f"{c.color_name} ({c.role})" for c in rec.wall_colours[:4])
+            parts.append(f"Repaint walls to: {wall_desc}.")
+        if rec.furniture:
+            furn_desc = ", ".join(f.item for f in rec.furniture[:5])
+            parts.append(f"Install practical {canon}-sized units/furniture: {furn_desc}.")
+        if rec.lighting:
+            light_desc = ", ".join(item.item for item in rec.lighting[:3])
+            parts.append(f"Update lighting to: {light_desc}.")
+        if rec.curtains and canon != "kitchen":
+            curtain_desc = ", ".join(c.item for c in rec.curtains[:2])
+            parts.append(f"Replace curtains with: {curtain_desc}.")
+        if rec.flooring:
+            floor_desc = ", ".join(f.item for f in rec.flooring[:2])
+            parts.append(f"Floor finish: {floor_desc}.")
+        if rec.decorations:
+            decor_desc = ", ".join(d.item for d in rec.decorations[:3])
+            parts.append(f"Add minimal {canon}-safe decor: {decor_desc}.")
+
+    if payload.custom_prompt:
+        parts.append(f"Specific user request: {payload.custom_prompt.strip()}")
+
+    parts.append(
+        f"CRITICAL: Keep this photo unmistakably a {canon} (same room function, same camera angle, same walls/windows/doors). "
+        f"Do NOT leave the old wall colour or old finishes unchanged; it must look like a real post-renovation photograph "
+        f"of the exact same {canon}."
+    )
+
+    neg_parts = [lock["forbidden"]]
     if payload.negative_prompt:
         neg_parts.append(payload.negative_prompt.strip())
     if effective_tier in ("ultra_budget", "economy"):
@@ -105,7 +301,7 @@ def build_redesign_prompt(payload: ImageGenerationRequest) -> str:
     if neg_parts:
         parts.append(f"Avoid: {', '.join(neg_parts)}.")
 
-    parts.append("Natural balanced lighting, realistic textures, ordinary Indian home proportions.")
+    parts.append("Photorealistic natural balanced lighting, crisp realistic textures, ordinary Indian home proportions.")
     return " ".join(parts)
 
 

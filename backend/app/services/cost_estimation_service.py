@@ -12,8 +12,75 @@ from app.schemas.budget_schema import (
     BudgetEvaluationResult,
     BudgetTier,
     CostBreakdownItem,
+    PriceSourceInfo,
     RoomDimensions,
 )
+
+DEFAULT_INDICATIVE_LOCATION = "India (general planning assumption; city rates vary)"
+
+
+def _build_cost_item(
+    *,
+    category: str,
+    item: str,
+    estimated_cost_inr: float,
+    basis_note: str,
+    tier: str,
+    is_optional: bool = False,
+    is_upgrade: bool = False,
+    specification: Optional[str] = None,
+    quantity: float = 1.0,
+    unit: str = "piece",
+    unit_price_inr: Optional[float] = None,
+    additional_cost_inr: float = 0.0,
+    tax_or_delivery_inr: float = 0.0,
+    price_source: Optional[PriceSourceInfo] = None,
+) -> CostBreakdownItem:
+    """Construct a CostBreakdownItem with mathematically consistent pricing details and honest source metadata."""
+    qty = round(float(quantity), 2) if quantity > 0 else 1.0
+    unit_price = round(float(unit_price_inr), 2) if unit_price_inr is not None else round(float(estimated_cost_inr) / qty, 2)
+    base_subtotal = round(qty * unit_price, 2)
+    addl = round(float(additional_cost_inr), 2)
+    tax_del = round(float(tax_or_delivery_inr), 2)
+    rounding_adj = round(float(estimated_cost_inr) - (base_subtotal + addl + tax_del), 2)
+
+    qty_str = f"{int(qty)}" if qty.is_integer() else f"{qty:.1f}"
+    formula_parts = [f"{qty_str} {unit} × Rs. {unit_price:,.2f}"]
+    if addl > 0:
+        formula_parts.append(f"+ Rs. {addl:,.2f} addl.")
+    if tax_del > 0:
+        formula_parts.append(f"+ Rs. {tax_del:,.2f} tax/delivery")
+    if abs(rounding_adj) >= 0.01:
+        sign = "+" if rounding_adj > 0 else "-"
+        formula_parts.append(f"{sign} Rs. {abs(rounding_adj):,.2f} rounding")
+    formula = " ".join(formula_parts) + f" = Rs. {estimated_cost_inr:,.2f}"
+
+    return CostBreakdownItem(
+        category=category,  # type: ignore[arg-type]
+        item=item,
+        estimated_cost_inr=float(estimated_cost_inr),
+        basis_note=basis_note,
+        tier=tier,  # type: ignore[arg-type]
+        is_optional=is_optional,
+        is_upgrade=is_upgrade,
+        specification=specification or basis_note,
+        quantity=qty,
+        unit=unit,
+        unit_price_inr=unit_price,
+        additional_cost_inr=addl,
+        tax_or_delivery_inr=tax_del,
+        rounding_adjustment_inr=rounding_adj,
+        calculation_formula=formula,
+        price_source=price_source
+        or PriceSourceInfo(
+            supplier_name=None,
+            product_reference=None,
+            source_url=None,
+            verification_status="indicative_estimate",
+            last_verified_date=None,
+            applicable_location=DEFAULT_INDICATIVE_LOCATION,
+        ),
+    )
 
 # ---------------------------------------------------------------------------
 # Configurable Indian Market Approximate Unit Rates (INR)
@@ -324,30 +391,38 @@ def _compute_items_for_tier(
             continue
         if not include_wardrobe_or_storage and ("wardrobe" in name.lower() or "storage" in name.lower() or "bookcase" in name.lower()):
             continue
-        scaled_cost = round(base_cost * (0.9 + 0.1 * size_factor), -2)
+        scaled_cost = float(max(1000.0, round(base_cost * (0.9 + 0.1 * size_factor), -2)))
         items.append(
-            CostBreakdownItem(
+            _build_cost_item(
                 category="furniture",
                 item=name,
-                estimated_cost_inr=float(max(1000.0, scaled_cost)),
+                estimated_cost_inr=scaled_cost,
                 basis_note=f"Approximate {tier.replace('_', ' ')} Indian market estimate (scaled for {floor_sqft:.0f} sq ft)",
+                specification=f"{name}; {tier.replace('_', ' ')} Indian-market room package sized for {floor_sqft:.0f} sq ft",
                 tier="essential" if not is_opt else item_tier,
                 is_optional=is_opt,
+                quantity=1.0,
+                unit="piece",
+                unit_price_inr=scaled_cost,
             )
         )
 
     # 2. Painting & wall treatments (walls + ceiling approx)
     paint_rate, paint_desc = PAINT_RATE_PER_SQFT_INR[tier]
-    paintable_sqft = wall_sqft + floor_sqft  # walls + ceiling
-    paint_cost = round(paintable_sqft * paint_rate, -2)
+    paintable_sqft = round(wall_sqft + floor_sqft, 1)  # walls + ceiling
+    paint_cost = float(round(paintable_sqft * paint_rate, -2))
     items.append(
-        CostBreakdownItem(
+        _build_cost_item(
             category="painting_and_wall_treatments",
             item=paint_desc,
-            estimated_cost_inr=float(paint_cost),
-            basis_note=f"~Rs. {paint_rate:.0f}/sq ft x {paintable_sqft:.0f} sq ft (walls + ceiling)",
+            estimated_cost_inr=paint_cost,
+            basis_note=f"~Rs. {paint_rate:.0f}/sq ft x {paintable_sqft:.1f} sq ft (walls + ceiling)",
+            specification=f"{paint_desc} covering net wall area ({wall_sqft:.1f} sq ft) + ceiling ({floor_sqft:.1f} sq ft); materials only (labour listed separately)",
             tier=item_tier,
             is_optional=False,
+            quantity=paintable_sqft,
+            unit="sqft",
+            unit_price_inr=paint_rate,
         )
     )
 
@@ -356,89 +431,118 @@ def _compute_items_for_tier(
         fl_rate, fl_desc = 55.0, "Budget peel-and-stick vinyl plank flooring over existing base"
     else:
         fl_rate, fl_desc = FLOORING_RATE_PER_SQFT_INR[tier]
-    fl_cost = round(floor_sqft * fl_rate, -2) if fl_rate > 0 else 0.0
+    fl_area = round(floor_sqft, 1)
+    fl_cost = float(round(fl_area * fl_rate, -2)) if fl_rate > 0 else 0.0
     items.append(
-        CostBreakdownItem(
+        _build_cost_item(
             category="flooring",
             item=fl_desc,
-            estimated_cost_inr=float(fl_cost),
+            estimated_cost_inr=fl_cost,
             basis_note=(
                 "Existing flooring retained (deep-clean only)"
                 if fl_cost == 0
-                else f"~Rs. {fl_rate:.0f}/sq ft x {floor_sqft:.0f} sq ft floor area"
+                else f"~Rs. {fl_rate:.0f}/sq ft x {fl_area:.1f} sq ft floor area"
+            ),
+            specification=(
+                f"Existing floor retained over {fl_area:.1f} sq ft (no material replacement cost)"
+                if fl_cost == 0
+                else f"{fl_desc} over {fl_area:.1f} sq ft floor area (materials only; installation in labour row)"
             ),
             tier="essential" if fl_cost == 0 else item_tier,
             is_optional=(fl_cost > 0 and tier == "economy"),
+            quantity=fl_area,
+            unit="sqft",
+            unit_price_inr=fl_rate,
         )
     )
 
     # 4. Materials, curtains & soft furnishings
     mat_base, mat_desc = MATERIALS_AND_FURNISHINGS_INR[tier]
-    mat_cost = round(mat_base * size_factor, -2)
+    mat_cost = float(round(mat_base * size_factor, -2))
     items.append(
-        CostBreakdownItem(
+        _build_cost_item(
             category="materials",
             item=mat_desc,
-            estimated_cost_inr=float(mat_cost),
+            estimated_cost_inr=mat_cost,
             basis_note=f"Approximate materials, hardware & curtains package ({tier.replace('_', ' ')})",
+            specification=f"{mat_desc}; sized for {floor_sqft:.0f} sq ft room",
             tier=item_tier,
             is_optional=False,
+            quantity=1.0,
+            unit="package",
+            unit_price_inr=mat_cost,
         )
     )
 
     # 5. Lighting
     light_base, light_desc = LIGHTING_PACKAGE_INR[tier]
-    light_cost = round(light_base * (0.85 + 0.15 * size_factor), -2)
+    light_cost = float(round(light_base * (0.85 + 0.15 * size_factor), -2))
     items.append(
-        CostBreakdownItem(
+        _build_cost_item(
             category="lighting",
             item=light_desc,
-            estimated_cost_inr=float(light_cost),
+            estimated_cost_inr=light_cost,
             basis_note=f"Fixtures & warm LED bulbs ({tier.replace('_', ' ')})",
+            specification=f"{light_desc}; supply estimate (fitting covered in labour row)",
             tier=item_tier,
             is_optional=False,
+            quantity=1.0,
+            unit="set",
+            unit_price_inr=light_cost,
         )
     )
 
     # 6. Labour (painting, carpentry assembly, electrical fitting)
     work_subtotal = sum(i.estimated_cost_inr for i in items)
     labour_rate = LABOUR_PERCENT_OF_WORK[tier]
-    labour_cost = round(work_subtotal * labour_rate, -2)
+    labour_cost = float(round(work_subtotal * labour_rate, -2))
     items.append(
-        CostBreakdownItem(
+        _build_cost_item(
             category="labour",
             item="Painting, assembly, electrical & installation labour",
-            estimated_cost_inr=float(labour_cost),
+            estimated_cost_inr=labour_cost,
             basis_note=f"~{int(labour_rate * 100)}% of furniture/materials/work subtotal",
+            specification=f"Combined local labour allowance at {int(labour_rate * 100)}% of Rs. {work_subtotal:,.0f} core subtotal",
             tier="essential",
             is_optional=False,
+            quantity=1.0,
+            unit="job",
+            unit_price_inr=labour_cost,
         )
     )
 
     # 7. Other necessary expenses (delivery, consumables, minor repairs)
-    other_cost = round(OTHER_EXPENSES_INR[tier] * size_factor, -2)
+    other_cost = float(round(OTHER_EXPENSES_INR[tier] * size_factor, -2))
     items.append(
-        CostBreakdownItem(
+        _build_cost_item(
             category="other_expenses",
             item="Delivery, fasteners, putty/primer sundries & minor electrical",
-            estimated_cost_inr=float(other_cost),
+            estimated_cost_inr=other_cost,
             basis_note="Estimated miscellaneous execution expenses",
+            specification="Covers local delivery, fasteners, wall putty/primer sundries, and minor electrical consumables",
             tier="essential",
             is_optional=False,
+            quantity=1.0,
+            unit="lot",
+            unit_price_inr=other_cost,
         )
     )
 
     # 8. Contingency buffer
     pre_contingency = sum(i.estimated_cost_inr for i in items)
-    contingency_cost = round(pre_contingency * CONTINGENCY_RATE, -2)
+    contingency_cost = float(round(pre_contingency * CONTINGENCY_RATE, -2))
     items.append(
-        CostBreakdownItem(
+        _build_cost_item(
             category="contingency",
             item="Planning contingency reserve",
-            estimated_cost_inr=float(contingency_cost),
+            estimated_cost_inr=contingency_cost,
             basis_note=f"{int(CONTINGENCY_RATE * 100)}% buffer for price variance",
+            specification=f"{int(CONTINGENCY_RATE * 100)}% reserve on Rs. {pre_contingency:,.0f} subtotal for city/brand variance",
             tier="essential",
             is_optional=False,
+            quantity=1.0,
+            unit="reserve",
+            unit_price_inr=contingency_cost,
         )
     )
     return items
@@ -468,18 +572,738 @@ def _build_category_allocation(
     return allocations
 
 
+def _extract_customer_addon_candidates(
+    furniture_preferences: Optional[List[str]],
+    additional_instructions: Optional[str],
+    existing_items: List[CostBreakdownItem],
+) -> List[Tuple[str, str, float, str]]:
+    """Detect affordable add-on items requested by the customer that aren't already in the base list.
+
+    Returns list of (category, item_name, base_cost_inr, basis_note).
+    """
+    combined = " ".join(
+        [*(furniture_preferences or []), additional_instructions or ""]
+    ).strip().lower()
+    if not combined:
+        return []
+
+    existing_text = " ".join(i.item.lower() for i in existing_items)
+    catalog: List[Tuple[Tuple[str, ...], str, str, float, str]] = [
+        (("study desk", "work desk", "study table", "computer desk", "desk"), "furniture", "Compact laminate study / work desk", 5500.0, "Requested in customer preferences"),
+        (("office chair", "ergonomic chair", "study chair", "accent chair", "armchair"), "furniture", "Ergonomic study / accent chair", 4500.0, "Requested in customer preferences"),
+        (("bookshelf", "bookcase", "wall shelf", "floating shelf", "display rack"), "furniture", "Wall-mounted bookshelf / display ledge", 2800.0, "Requested in customer preferences"),
+        (("dresser", "dressing table", "vanity", "full-length mirror", "mirror"), "furniture", "Wall-mounted dressing mirror & compact ledge", 3500.0, "Requested in customer preferences"),
+        (("bedside", "nightstand", "side table"), "furniture", "Compact bedside / side table", 2800.0, "Requested in customer preferences"),
+        (("tv unit", "media unit", "tv shelf", "entertainment"), "furniture", "Compact wall-mounted TV console panel", 5500.0, "Requested in customer preferences"),
+        (("reading nook", "floor lamp", "table lamp", "reading lamp"), "lighting", "Warm task / floor reading lamp", 2400.0, "Requested in customer instructions"),
+        (("plant", "greenery", "planter", "indoor plants"), "materials", "Indoor planters & greenery styling pack", 1800.0, "Requested in customer instructions"),
+        (("wall art", "painting", "frames", "poster", "gallery wall", "decor"), "materials", "Minimal framed wall art & accent cushions", 2200.0, "Requested in customer instructions"),
+        (("blackout", "sheer curtain", "blinds"), "materials", "Upgraded blackout/sheer window drapery", 3800.0, "Requested in customer instructions"),
+    ]
+
+    additions: List[Tuple[str, str, float, str]] = []
+    for keywords, cat, label, cost, note in catalog:
+        if any(kw in combined for kw in keywords):
+            # Avoid duplicating items already covered in the base list
+            short_tokens = [kw.split()[-1] for kw in keywords]
+            if any(tok in existing_text for tok in short_tokens if len(tok) >= 4):
+                continue
+            additions.append((cat, label, cost, note))
+    return additions
+
+
+def _recalculate_overheads(
+    items: List[CostBreakdownItem],
+    tier: BudgetTier,
+    size_factor: float,
+) -> List[CostBreakdownItem]:
+    """Strip and deterministically recompute labour, other expenses, and contingency."""
+    core = [
+        i.model_copy(deep=True)
+        for i in items
+        if i.category not in ("labour", "other_expenses", "contingency")
+    ]
+    work_subtotal = sum(i.estimated_cost_inr for i in core)
+    labour_rate = LABOUR_PERCENT_OF_WORK[tier]
+    labour_cost = round(work_subtotal * labour_rate, -2)
+    core.append(
+        _build_cost_item(
+            category="labour",
+            item="Painting, assembly, electrical & installation labour",
+            estimated_cost_inr=float(labour_cost),
+            basis_note=f"~{int(labour_rate * 100)}% of furniture/materials/work subtotal",
+            specification=f"Combined local labour allowance at {int(labour_rate * 100)}% of Rs. {work_subtotal:,.0f} core subtotal",
+            tier="essential",
+            is_optional=False,
+            quantity=1.0,
+            unit="job",
+            unit_price_inr=float(labour_cost),
+        )
+    )
+    other_cost = round(OTHER_EXPENSES_INR[tier] * size_factor, -2)
+    core.append(
+        _build_cost_item(
+            category="other_expenses",
+            item="Delivery, fasteners, putty/primer sundries & minor electrical",
+            estimated_cost_inr=float(other_cost),
+            basis_note="Estimated miscellaneous execution expenses",
+            specification="Covers local delivery, fasteners, wall putty/primer sundries, and minor electrical consumables",
+            tier="essential",
+            is_optional=False,
+            quantity=1.0,
+            unit="lot",
+            unit_price_inr=float(other_cost),
+        )
+    )
+    pre_contingency = sum(i.estimated_cost_inr for i in core)
+    contingency_cost = round(pre_contingency * CONTINGENCY_RATE, -2)
+    core.append(
+        _build_cost_item(
+            category="contingency",
+            item="Planning contingency reserve",
+            estimated_cost_inr=float(contingency_cost),
+            basis_note=f"{int(CONTINGENCY_RATE * 100)}% buffer for price variance",
+            specification=f"{int(CONTINGENCY_RATE * 100)}% reserve on Rs. {pre_contingency:,.0f} subtotal for city/brand variance",
+            tier="essential",
+            is_optional=False,
+            quantity=1.0,
+            unit="reserve",
+            unit_price_inr=float(contingency_cost),
+        )
+    )
+    return core
+
+
+def _items_total(items: List[CostBreakdownItem]) -> float:
+    return round(sum(i.estimated_cost_inr for i in items), 2)
+
+
+def _replace_single_category(
+    items: List[CostBreakdownItem],
+    category: str,
+    new_item: CostBreakdownItem,
+) -> List[CostBreakdownItem]:
+    updated = [i.model_copy(deep=True) for i in items if i.category != category]
+    updated.append(new_item)
+    return updated
+
+
+def _infer_effective_tier(items: List[CostBreakdownItem], fallback_tier: BudgetTier) -> BudgetTier:
+    """Derive a truthful finish tier after progressive upgrades are applied."""
+    score_map = {"essential": 0, "economy": 1, "standard": 2, "premium": 3}
+    # Count main finish categories (paint, lighting, materials, flooring)
+    finish_cats = [
+        i for i in items if i.category in ("painting_and_wall_treatments", "lighting", "materials")
+    ]
+    if not finish_cats:
+        return fallback_tier
+    avg = sum(score_map.get(i.tier, 1) for i in finish_cats) / len(finish_cats)
+    if avg >= 2.6:
+        return "premium"
+    if avg >= 1.65:
+        return "mid_range"
+    if any(i.is_upgrade for i in items) and fallback_tier == "ultra_budget" and avg >= 0.9:
+        return "economy"
+    return fallback_tier
+
+
+def _run_remaining_budget_upgrades(
+    *,
+    room_key: str,
+    dimensions: RoomDimensions,
+    base_tier: BudgetTier,
+    base_items: List[CostBreakdownItem],
+    budget_inr: float,
+    include_wardrobe_or_storage: bool,
+    furniture_preferences: Optional[List[str]],
+    additional_instructions: Optional[str],
+) -> Tuple[List[CostBreakdownItem], List[str], BudgetTier]:
+    """Greedily apply high-value, customer-aligned upgrades within the remaining INR budget."""
+    floor_sqft = dimensions.floor_area_sqft
+    wall_sqft = dimensions.wall_area_sqft
+    paintable_sqft = wall_sqft + floor_sqft
+    size_factor = max(0.75, min(1.8, floor_sqft / 120.0))
+
+    items = [i.model_copy(deep=True) for i in base_items]
+    notes: List[str] = []
+    current_total = _items_total(items)
+
+    def try_apply(candidate_core: List[CostBreakdownItem], label: str) -> bool:
+        nonlocal items, current_total
+        recomputed = _recalculate_overheads(candidate_core, base_tier, size_factor)
+        new_total = _items_total(recomputed)
+        if new_total <= budget_inr and new_total > current_total:
+            delta = new_total - current_total
+            items = recomputed
+            current_total = new_total
+            notes.append(f"{label} (+Rs. {delta:,.0f} incl. labour & contingency)")
+            return True
+        return False
+
+    # 1. Customer-requested add-on furniture/items (highest priority!)
+    addon_candidates = _extract_customer_addon_candidates(
+        furniture_preferences=furniture_preferences,
+        additional_instructions=additional_instructions,
+        existing_items=items,
+    )
+    for cat, name, base_cost, basis in addon_candidates:
+        cost = float(max(1000.0, round(base_cost * (0.9 + 0.1 * size_factor), -2)))
+        candidate = [i.model_copy(deep=True) for i in items]
+        unit_name = "piece" if cat == "furniture" else ("set" if cat == "lighting" else "package")
+        candidate.append(
+            _build_cost_item(
+                category=cat,
+                item=name,
+                estimated_cost_inr=cost,
+                basis_note=f"{basis} (funded from remaining budget)",
+                specification=f"{name}; {basis.lower()}",
+                tier="economy" if base_tier == "ultra_budget" else _tier_to_item_tier(base_tier),
+                is_optional=False,
+                is_upgrade=True,
+                quantity=1.0,
+                unit=unit_name,
+                unit_price_inr=cost,
+            )
+        )
+        try_apply(candidate, f"Added requested '{name}'")
+
+    # 2. Restore optional furniture from current tier if it was dropped during revision
+    existing_names = {i.item.lower() for i in items}
+    for name, base_cost, is_opt in FURNITURE_PACKAGE_INR[room_key][base_tier]:
+        if not is_opt or name.lower() in existing_names:
+            continue
+        if not include_wardrobe_or_storage and ("wardrobe" in name.lower() or "storage" in name.lower()):
+            continue
+        scaled_cost = float(max(1000.0, round(base_cost * (0.9 + 0.1 * size_factor), -2)))
+        candidate = [i.model_copy(deep=True) for i in items]
+        candidate.append(
+            _build_cost_item(
+                category="furniture",
+                item=name,
+                estimated_cost_inr=scaled_cost,
+                basis_note="Restored optional item using remaining budget",
+                specification=f"{name}; restored {base_tier.replace('_', ' ')} item funded from remaining budget",
+                tier=_tier_to_item_tier(base_tier),
+                is_optional=True,
+                is_upgrade=True,
+                quantity=1.0,
+                unit="piece",
+                unit_price_inr=scaled_cost,
+            )
+        )
+        try_apply(candidate, f"Added '{name}'")
+
+    # 3. Progressive finish upgrades (paint -> lighting -> curtains/materials -> flooring)
+    start_idx = TIER_ORDER.index(base_tier)
+    for target_idx in range(start_idx + 1, len(TIER_ORDER)):
+        next_tier = TIER_ORDER[target_idx]
+        next_item_tier = _tier_to_item_tier(next_tier)
+
+        # Wall paint upgrade
+        paint_rate, paint_desc = PAINT_RATE_PER_SQFT_INR[next_tier]
+        paint_qty = round(paintable_sqft, 1)
+        paint_cost = float(round(paint_qty * paint_rate, -2))
+        cur_paint = next((i for i in items if i.category == "painting_and_wall_treatments"), None)
+        if cur_paint and paint_cost > cur_paint.estimated_cost_inr:
+            cand = _replace_single_category(
+                items,
+                "painting_and_wall_treatments",
+                _build_cost_item(
+                    category="painting_and_wall_treatments",
+                    item=paint_desc,
+                    estimated_cost_inr=paint_cost,
+                    basis_note=f"Upgraded to {next_tier.replace('_', ' ')} (~Rs. {paint_rate:.0f}/sq ft x {paint_qty:.1f} sq ft)",
+                    specification=f"{paint_desc} covering net walls ({wall_sqft:.1f} sq ft) + ceiling ({floor_sqft:.1f} sq ft); upgraded from remaining budget",
+                    tier=next_item_tier,
+                    is_optional=False,
+                    is_upgrade=True,
+                    quantity=paint_qty,
+                    unit="sqft",
+                    unit_price_inr=paint_rate,
+                ),
+            )
+            try_apply(cand, f"Upgraded wall paint to '{paint_desc}'")
+
+        # Lighting upgrade
+        light_base, light_desc = LIGHTING_PACKAGE_INR[next_tier]
+        light_cost = float(round(light_base * (0.85 + 0.15 * size_factor), -2))
+        cur_light = next((i for i in items if i.category == "lighting"), None)
+        if cur_light and light_cost > cur_light.estimated_cost_inr:
+            cand = _replace_single_category(
+                items,
+                "lighting",
+                _build_cost_item(
+                    category="lighting",
+                    item=light_desc,
+                    estimated_cost_inr=light_cost,
+                    basis_note=f"Upgraded lighting ({next_tier.replace('_', ' ')})",
+                    specification=f"{light_desc}; upgraded supply estimate (fitting covered in labour row)",
+                    tier=next_item_tier,
+                    is_optional=False,
+                    is_upgrade=True,
+                    quantity=1.0,
+                    unit="set",
+                    unit_price_inr=light_cost,
+                ),
+            )
+            try_apply(cand, f"Upgraded lighting to '{light_desc}'")
+
+        # Curtains & materials upgrade
+        mat_base, mat_desc = MATERIALS_AND_FURNISHINGS_INR[next_tier]
+        mat_cost = float(round(mat_base * size_factor, -2))
+        cur_mat = next((i for i in items if i.category == "materials"), None)
+        if cur_mat and mat_cost > cur_mat.estimated_cost_inr:
+            cand = _replace_single_category(
+                items,
+                "materials",
+                _build_cost_item(
+                    category="materials",
+                    item=mat_desc,
+                    estimated_cost_inr=mat_cost,
+                    basis_note=f"Upgraded materials & curtains ({next_tier.replace('_', ' ')})",
+                    specification=f"{mat_desc}; upgraded package sized for {floor_sqft:.0f} sq ft room",
+                    tier=next_item_tier,
+                    is_optional=False,
+                    is_upgrade=True,
+                    quantity=1.0,
+                    unit="package",
+                    unit_price_inr=mat_cost,
+                ),
+            )
+            try_apply(cand, f"Upgraded curtains & materials to '{next_tier.replace('_', ' ')}'")
+
+        # Flooring / rug upgrade
+        fl_rate, fl_desc = FLOORING_RATE_PER_SQFT_INR[next_tier]
+        fl_qty = round(floor_sqft, 1)
+        fl_cost = float(round(fl_qty * fl_rate, -2))
+        cur_fl = next((i for i in items if i.category == "flooring"), None)
+        if cur_fl and fl_cost > cur_fl.estimated_cost_inr:
+            cand = _replace_single_category(
+                items,
+                "flooring",
+                _build_cost_item(
+                    category="flooring",
+                    item=fl_desc,
+                    estimated_cost_inr=fl_cost,
+                    basis_note=f"Upgraded flooring (~Rs. {fl_rate:.0f}/sq ft x {fl_qty:.1f} sq ft)",
+                    specification=f"{fl_desc} over {fl_qty:.1f} sq ft floor area; upgraded from remaining budget",
+                    tier=next_item_tier,
+                    is_optional=False,
+                    is_upgrade=True,
+                    quantity=fl_qty,
+                    unit="sqft",
+                    unit_price_inr=fl_rate,
+                ),
+            )
+            try_apply(cand, f"Upgraded flooring to '{fl_desc}'")
+
+        # Upgrade primary furniture package if remaining buffer covers it cleanly
+        if target_idx == start_idx + 1:
+            non_furn = [i.model_copy(deep=True) for i in items if i.category != "furniture"]
+            upgraded_furn: List[CostBreakdownItem] = []
+            for name, f_cost, is_opt in FURNITURE_PACKAGE_INR[room_key][next_tier]:
+                if is_opt:
+                    continue
+                if not include_wardrobe_or_storage and ("wardrobe" in name.lower() or "storage" in name.lower() or "bookcase" in name.lower()):
+                    continue
+                scaled = float(max(1000.0, round(f_cost * (0.9 + 0.1 * size_factor), -2)))
+                upgraded_furn.append(
+                    _build_cost_item(
+                        category="furniture",
+                        item=name,
+                        estimated_cost_inr=scaled,
+                        basis_note=f"Upgraded to {next_tier.replace('_', ' ')} tier using remaining budget",
+                        specification=f"{name}; upgraded core furniture package ({next_tier.replace('_', ' ')})",
+                        tier=next_item_tier,
+                        is_optional=False,
+                        is_upgrade=True,
+                        quantity=1.0,
+                        unit="piece",
+                        unit_price_inr=scaled,
+                    )
+                )
+            # Keep any customer-requested upgraded items already added
+            extra_customer_furn = [
+                i.model_copy(deep=True)
+                for i in items
+                if i.category == "furniture" and "Requested in customer preferences" in i.basis_note
+            ]
+            try_apply(
+                non_furn + upgraded_furn + extra_customer_furn,
+                f"Upgraded core furniture package to '{next_tier.replace('_', ' ')}' tier",
+            )
+
+    # 4. Finishing decor pack if a modest buffer still remains
+    if budget_inr - current_total >= 3000 and not any("styling" in i.item.lower() for i in items):
+        decor_cost = float(round(min(3500.0, max(1800.0, (budget_inr - current_total) * 0.45)), -2))
+        cand = [i.model_copy(deep=True) for i in items]
+        cand.append(
+            _build_cost_item(
+                category="materials",
+                item="Framed wall art, cushion covers & indoor plant styling pack",
+                estimated_cost_inr=decor_cost,
+                basis_note="Finishing decor accents funded from remaining budget",
+                specification="Minimal framed prints, accent cushion covers, and potted indoor plant styling pack",
+                tier="economy" if base_tier == "ultra_budget" else _tier_to_item_tier(base_tier),
+                is_optional=True,
+                is_upgrade=True,
+                quantity=1.0,
+                unit="package",
+                unit_price_inr=decor_cost,
+            )
+        )
+        try_apply(cand, "Added finishing wall art, cushions & plant styling pack")
+
+    effective_tier = _infer_effective_tier(items, base_tier)
+    return items, notes, effective_tier
+
+
+def _infer_line_item_subtype(item: CostBreakdownItem) -> Optional[str]:
+    """Identify the exact semantic product subtype of a cost-breakdown row."""
+    text = (item.item or "").lower()
+    if item.category == "furniture":
+        if any(k in text for k in ("wardrobe", "almirah", "closet")):
+            return "wardrobe"
+        if any(k in text for k in ("bed frame", "queen bed", "king bed", "hardwood bed", "wood bed")):
+            return "bed"
+        if "sofa" in text or "sectional" in text or "futon" in text:
+            return "sofa"
+        if "dining" in text:
+            return "dining_set"
+        if "desk" in text or "study table" in text:
+            return "desk"
+        if any(k in text for k in ("rack", "shelv", "bookcase", "shelf", "cabinet")):
+            return "shelving"
+        return None
+    if item.category == "painting_and_wall_treatments":
+        return "paint"
+    if item.category == "flooring":
+        return "flooring"
+    if item.category == "lighting":
+        return "lamp"
+    if item.category == "materials":
+        if "curtain" in text or "drapery" in text:
+            return "curtain"
+        if "wall art" in text or "plant" in text or "styling" in text:
+            return "wall_decor"
+        return None
+    return None
+
+
+def _as_candidate_list(value: object) -> List[object]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def _pick_best_validated_candidate(
+    candidates: List[object],
+    *,
+    expected_subtype: str,
+    target_cost_inr: float,
+    allowed_units: set[str],
+    min_ratio: float = 0.45,
+    max_ratio: float = 1.80,
+) -> Tuple[Optional[object], Optional[str]]:
+    """Select the closest-priced semantically validated source matching subtype, unit, and price band.
+
+    Returns (best_candidate_or_None, rejection_reason_if_none).
+    """
+    if not candidates:
+        return None, None
+
+    valid_pool: List[Tuple[float, object]] = []
+    saw_subtype_mismatch = False
+    saw_band_mismatch = False
+    saw_unit_mismatch = False
+
+    for rec in candidates:
+        grounded = bool(getattr(rec, "grounded_url_confirmed", False))
+        source_url = getattr(rec, "source_url", None)
+        source_name = getattr(rec, "source_name", None)
+        price = getattr(rec, "price_inr", None)
+        unit = str(getattr(rec, "unit", "") or "").strip().lower()
+        rec_subtype = getattr(rec, "item_subtype", None)
+        rec_name = str(getattr(rec, "item_name", "") or "").lower()
+        rec_spec = str(getattr(rec, "specification", "") or "").lower()
+
+        if not grounded or not source_url or not source_name or price is None or float(price) <= 0:
+            continue
+        if unit not in allowed_units:
+            saw_unit_mismatch = True
+            continue
+
+        # Strict subtype verification (handles legacy records without item_subtype too!)
+        if rec_subtype:
+            if rec_subtype != expected_subtype:
+                saw_subtype_mismatch = True
+                continue
+        else:
+            combined = f"{rec_name} {rec_spec}"
+            subtype_checks = {
+                "bed": ("bed frame", "queen bed", "king bed", "bed with", "ottoman bed"),
+                "sofa": ("sofa", "couch", "sectional", "loveseat"),
+                "desk": ("desk", "study table"),
+                "dining_set": ("dining",),
+                "shelving": ("shelf", "shelving", "rack", "bookcase"),
+                "wardrobe": ("wardrobe", "closet", "kleppstad", "nodeland"),
+                "curtain": ("curtain", "sheer", "block-out", "blackout", "drape"),
+                "lamp": ("lamp", "light", "led", "pendant", "bulb"),
+                "wall_decor": ("frame", "vase", "mirror", "poster", "plant"),
+                "paint": ("paint", "emulsion", "distemper"),
+                "flooring": ("floor", "vinyl", "plank", "tile", "laminate"),
+            }
+            kws = subtype_checks.get(expected_subtype, ())
+            if kws and not any(k in combined for k in kws):
+                saw_subtype_mismatch = True
+                continue
+            # Hard reject known cross-sell traps even without rec_subtype
+            if expected_subtype == "lamp" and "side table" in combined:
+                saw_subtype_mismatch = True
+                continue
+            if expected_subtype == "bed" and any(x in combined for x in ("tray", "box", "side table")):
+                saw_subtype_mismatch = True
+                continue
+
+        p = float(price)
+        if target_cost_inr > 0 and not (target_cost_inr * min_ratio <= p <= target_cost_inr * max_ratio):
+            saw_band_mismatch = True
+            continue
+
+        valid_pool.append((abs(p - target_cost_inr), rec))
+
+    if valid_pool:
+        valid_pool.sort(key=lambda pair: pair[0])
+        return valid_pool[0][1], None
+
+    if saw_band_mismatch:
+        return None, f"available online {expected_subtype} listing(s) fell outside the {min_ratio:.2f}x–{max_ratio:.2f}x tier price band"
+    if saw_unit_mismatch:
+        return None, f"available {expected_subtype} listing(s) used an incompatible unit"
+    if saw_subtype_mismatch:
+        return None, f"no semantically matching online {expected_subtype} listing found"
+    return None, None
+
+
+def _apply_researched_prices(
+    items: List[CostBreakdownItem],
+    researched_prices: Optional[Dict[str, object]],
+    tier: BudgetTier,
+    size_factor: float,
+    budget_inr: Optional[float] = None,
+) -> Tuple[List[CostBreakdownItem], int, List[str]]:
+    """Deterministically apply semantically validated published online prices (Qty x Unit Price).
+
+    Guarantees:
+    - Matches ONLY exact subtype (never swaps a bed with a tray, sofa, or kitchen rack).
+    - Enforces BOTH lower & upper price-band guards (never slashes a ₹18k bed to ₹1,990
+      or blows out an ₹11k bed slot with ₹42,990).
+    - For multi-part packages (like materials/curtains + hardware), splits out the matched
+      curtain line item while preserving the hardware/putty/cushion balance so NO scope disappears!
+    - Recalculates labour and contingency afterward deterministically.
+    """
+    if not researched_prices:
+        return items, 0, []
+
+    def _source_from_rec(rec: object) -> PriceSourceInfo:
+        return PriceSourceInfo(
+            supplier_name=getattr(rec, "source_name", None),
+            product_reference=getattr(rec, "item_name", None),
+            source_url=getattr(rec, "source_url", None),
+            verification_status="published_online_price",
+            last_verified_date=getattr(rec, "date_researched", None),
+            applicable_location=getattr(rec, "location", None),
+        )
+
+    applied_count = 0
+    notes: List[str] = []
+    # Track working items greedily so EVERY accepted published substitution individually
+    # keeps the recomputed project total (incl. labour & contingency) within budget_inr!
+    base_was_compliant = budget_inr is not None and _items_total(items) <= budget_inr
+    accepted_items: List[CostBreakdownItem] = [i.model_copy(deep=True) for i in items]
+    insert_offset = 0
+
+    for orig_idx, cur in enumerate(items):
+        subtype = _infer_line_item_subtype(cur)
+        if not subtype:
+            continue
+
+        # Map line-item subtype to pricing_research lookup keys
+        if subtype == "wardrobe":
+            candidates = _as_candidate_list(researched_prices.get("wardrobes_and_storage"))
+            allowed_units = {"piece"}
+        elif subtype in ("bed", "sofa", "desk", "dining_set", "shelving"):
+            candidates = _as_candidate_list(researched_prices.get("furniture"))
+            allowed_units = {"piece"}
+        elif subtype == "paint":
+            candidates = _as_candidate_list(researched_prices.get("paint_and_wall_treatments"))
+            allowed_units = {"sqft"}
+        elif subtype == "flooring":
+            if cur.estimated_cost_inr == 0:
+                continue
+            candidates = _as_candidate_list(researched_prices.get("flooring"))
+            allowed_units = {"sqft"}
+        elif subtype == "lamp":
+            candidates = _as_candidate_list(researched_prices.get("lighting"))
+            allowed_units = {"set", "piece"}
+        elif subtype == "curtain":
+            candidates = _as_candidate_list(researched_prices.get("curtains_and_furnishings"))
+            allowed_units = {"set", "package", "piece"}
+        elif subtype == "wall_decor":
+            candidates = _as_candidate_list(researched_prices.get("decor"))
+            allowed_units = {"piece", "set"}
+        else:
+            candidates = []
+            allowed_units = set()
+
+        if not candidates:
+            continue
+
+        work_idx = orig_idx + insert_offset
+
+        # Split multi-item materials package cleanly so a single ₹999 curtain NEVER wipes out hardware/putty/cushions!
+        if subtype == "curtain":
+            qty_curtain = 2.0
+            per_set_target = max(600.0, cur.estimated_cost_inr * 0.25)
+            best, reason = _pick_best_validated_candidate(
+                candidates,
+                expected_subtype="curtain",
+                target_cost_inr=per_set_target,
+                allowed_units=allowed_units,
+                min_ratio=0.35,
+                max_ratio=2.2,
+            )
+            if best is None:
+                if reason:
+                    notes.append(f"Kept indicative estimate for curtains: {reason}.")
+                continue
+            unit_p = round(float(getattr(best, "price_inr")), 2)
+            curtain_total = float(round(qty_curtain * unit_p, 0))
+            if curtain_total >= cur.estimated_cost_inr:
+                curtain_total = float(round(unit_p, 0))
+                qty_curtain = 1.0
+            remainder = round(max(0.0, cur.estimated_cost_inr - curtain_total), 2)
+            src_name = getattr(best, "source_name")
+            prod_name = getattr(best, "item_name")
+
+            replacement_slice = [
+                _build_cost_item(
+                    category="materials",
+                    item=f"{prod_name} (window curtains)",
+                    estimated_cost_inr=curtain_total,
+                    basis_note=f"Published online price from {src_name} ({int(qty_curtain)} set(s); not a supplier quotation)",
+                    specification=getattr(best, "specification", None) or prod_name,
+                    tier=cur.tier,
+                    is_optional=cur.is_optional,
+                    is_upgrade=cur.is_upgrade,
+                    quantity=qty_curtain,
+                    unit=str(getattr(best, "unit", "set")),
+                    unit_price_inr=unit_p,
+                    price_source=_source_from_rec(best),
+                )
+            ]
+            if remainder >= 500.0:
+                replacement_slice.append(
+                    _build_cost_item(
+                        category="materials",
+                        item="Curtain rods, hardware, wall putty touch-ups & soft furnishings",
+                        estimated_cost_inr=remainder,
+                        basis_note="Indicative remainder for hardware & consumables (not covered by curtain listing)",
+                        specification="Estimated curtain rods, brackets, fasteners, wall putty touch-ups, and basic cushions",
+                        tier=cur.tier,
+                        is_optional=False,
+                        quantity=1.0,
+                        unit="package",
+                        unit_price_inr=remainder,
+                    )
+                )
+            trial = accepted_items[:work_idx] + replacement_slice + accepted_items[work_idx + 1 :]
+            if not base_was_compliant or _items_total(_recalculate_overheads(trial, tier, size_factor)) <= budget_inr:
+                accepted_items = trial
+                insert_offset += len(replacement_slice) - 1
+                applied_count += 1
+                notes.append(
+                    f"Validated curtains from {src_name}: '{prod_name}' "
+                    f"(Rs. {unit_p:,.0f} × {int(qty_curtain)} = Rs. {curtain_total:,.0f}); hardware/putty kept separately."
+                )
+            continue
+
+        # Direct 1:1 validated match (per-sqft paint/flooring uses unit price target!)
+        target_for_match = float(cur.unit_price_inr or 0.0) if subtype in ("paint", "flooring") else cur.estimated_cost_inr
+        best, reason = _pick_best_validated_candidate(
+            candidates,
+            expected_subtype=subtype,
+            target_cost_inr=target_for_match,
+            allowed_units=allowed_units,
+            min_ratio=0.45,
+            max_ratio=1.80,
+        )
+        if best is None:
+            if reason:
+                notes.append(f"Kept indicative estimate for '{cur.item}': {reason}.")
+            continue
+
+        unit_p = round(float(getattr(best, "price_inr")), 2)
+        new_total = float(round(cur.quantity * unit_p, 0))
+        src_name = getattr(best, "source_name")
+        prod_name = getattr(best, "item_name")
+        display_item = f"{prod_name} ({cur.item})" if cur.category in ("furniture", "lighting") else prod_name
+        candidate_item = _build_cost_item(
+            category=cur.category,
+            item=display_item[:140],
+            estimated_cost_inr=new_total,
+            basis_note=f"Published online price from {src_name} (matched subtype '{subtype}'; not a supplier quotation)",
+            specification=getattr(best, "specification", None) or cur.specification,
+            tier=cur.tier,
+            is_optional=cur.is_optional,
+            is_upgrade=cur.is_upgrade,
+            quantity=cur.quantity,
+            unit=cur.unit,
+            unit_price_inr=unit_p,
+            price_source=_source_from_rec(best),
+        )
+        trial = accepted_items[:work_idx] + [candidate_item] + accepted_items[work_idx + 1 :]
+        if base_was_compliant and _items_total(_recalculate_overheads(trial, tier, size_factor)) > budget_inr:
+            notes.append(
+                f"Skipped '{prod_name}' from {src_name} (Rs. {new_total:,.0f}) to stay within Rs. {budget_inr:,.0f}."
+            )
+            continue
+
+        accepted_items = trial
+        applied_count += 1
+        notes.append(
+            f"Validated '{subtype}' from {src_name}: '{prod_name}' "
+            f"(Rs. {unit_p:,.2f}/{cur.unit} × {cur.quantity:g} {cur.unit} = Rs. {new_total:,.0f})."
+        )
+
+    if applied_count > 0:
+        return _recalculate_overheads(accepted_items, tier, size_factor), applied_count, notes
+    return items, 0, notes
+
+
 def estimate_renovation_budget(
     room_type: str,
     dimensions: RoomDimensions,
     budget_inr: float,
     include_flooring_replacement: bool = False,
     include_wardrobe_or_storage: bool = True,
+    furniture_preferences: Optional[List[str]] = None,
+    additional_instructions: Optional[str] = None,
+    use_remaining_budget: bool = False,
+    location_city: Optional[str] = None,
+    researched_prices: Optional[Dict[str, object]] = None,
+    live_verification_status: str = "not_requested",
+    live_verification_message: Optional[str] = None,
+    can_retry_verification: bool = False,
 ) -> BudgetEvaluationResult:
-    """Compute an approximate INR renovation estimate and automatically revise if over budget."""
+    """Compute an approximate INR renovation estimate, revise overruns, and optionally apply upgrades/city research."""
     room_key = _normalize_room_key(room_type)
     requested_tier = determine_budget_tier(budget_inr, dimensions.floor_area_sqft)
     current_tier: BudgetTier = requested_tier
     revision_notes: List[str] = []
+    size_factor = max(0.75, min(1.8, dimensions.floor_area_sqft / 120.0))
 
     initial_items = _compute_items_for_tier(
         room_key=room_key,
@@ -489,7 +1313,7 @@ def estimate_renovation_budget(
         include_flooring_replacement=include_flooring_replacement,
         include_wardrobe_or_storage=include_wardrobe_or_storage,
     )
-    initial_total = round(sum(i.estimated_cost_inr for i in initial_items), 2)
+    initial_total = _items_total(initial_items)
 
     best_items = initial_items
     best_total = initial_total
@@ -505,7 +1329,7 @@ def estimate_renovation_budget(
             include_flooring_replacement=include_flooring_replacement,
             include_wardrobe_or_storage=include_wardrobe_or_storage,
         )
-        trimmed_total = round(sum(i.estimated_cost_inr for i in trimmed), 2)
+        trimmed_total = _items_total(trimmed)
         if trimmed_total < best_total:
             was_revised = True
             revision_notes.append(
@@ -527,7 +1351,7 @@ def estimate_renovation_budget(
             include_flooring_replacement=(False if current_tier == "ultra_budget" else include_flooring_replacement),
             include_wardrobe_or_storage=include_wardrobe_or_storage,
         )
-        cand_total = round(sum(i.estimated_cost_inr for i in candidate), 2)
+        cand_total = _items_total(candidate)
         was_revised = True
         revision_notes.append(
             f"Stepped finish/material tier down to '{current_tier.replace('_', ' ')}' "
@@ -545,7 +1369,7 @@ def estimate_renovation_budget(
             include_flooring_replacement=False,
             include_wardrobe_or_storage=include_wardrobe_or_storage,
         )
-        cand_total = round(sum(i.estimated_cost_inr for i in candidate), 2)
+        cand_total = _items_total(candidate)
         if cand_total < best_total:
             was_revised = True
             revision_notes.append(
@@ -554,6 +1378,56 @@ def estimate_renovation_budget(
             best_items, best_total = candidate, cand_total
 
     is_compliant = best_total <= budget_inr
+    pre_upgrade_total: Optional[float] = None
+    remaining_used = 0.0
+    upgrade_notes: List[str] = []
+    can_use_remaining = False
+    final_tier: BudgetTier = current_tier
+
+    # Step 4: Check / apply customer-aligned upgrades using remaining budget (NEVER exceeds budget_inr!)
+    if is_compliant and (budget_inr - best_total) >= 1500:
+        preview_items, preview_notes, preview_tier = _run_remaining_budget_upgrades(
+            room_key=room_key,
+            dimensions=dimensions,
+            base_tier=current_tier,
+            base_items=best_items,
+            budget_inr=budget_inr,
+            include_wardrobe_or_storage=include_wardrobe_or_storage,
+            furniture_preferences=furniture_preferences,
+            additional_instructions=additional_instructions,
+        )
+        if preview_notes:
+            can_use_remaining = True
+            if use_remaining_budget:
+                pre_upgrade_total = best_total
+                best_items = preview_items
+                best_total = _items_total(preview_items)
+                remaining_used = round(best_total - pre_upgrade_total, 2)
+                upgrade_notes = preview_notes
+                final_tier = preview_tier
+                was_revised = True
+                revision_notes.append(
+                    f"Reinvested Rs. {remaining_used:,.0f} of the remaining budget into "
+                    f"{len(upgrade_notes)} customer-aligned upgrade(s), keeping total within Rs. {budget_inr:,.0f}."
+                )
+
+    # Step 5: Deterministically overlay grounded published prices for location_city (if available)
+    researched_applied = 0
+    if researched_prices:
+        best_items, researched_applied, res_notes = _apply_researched_prices(
+            best_items,
+            researched_prices,
+            final_tier,
+            size_factor,
+            budget_inr=budget_inr,
+        )
+        if researched_applied > 0:
+            best_total = _items_total(best_items)
+            is_compliant = best_total <= budget_inr
+            revision_notes.extend(res_notes)
+            if not is_compliant:
+                was_revised = True
+
     if is_compliant and not was_revised:
         validation_status = "within_budget"
     elif is_compliant and was_revised:
@@ -562,15 +1436,27 @@ def estimate_renovation_budget(
         validation_status = "insufficient_budget"
         shortfall = round(best_total - budget_inr, 2)
         revision_notes.append(
-            f"Even at minimum essential scope ({current_tier.replace('_', ' ')}), estimated cost "
+            f"Even at minimum essential scope ({final_tier.replace('_', ' ')}), estimated cost "
             f"(Rs. {best_total:,.0f}) exceeds your budget (Rs. {budget_inr:,.0f}) by Rs. {shortfall:,.0f}. "
             "Consider phasing the work (e.g., paint & lighting first) or increasing the budget."
         )
 
+    line_sum = _items_total(best_items)
+    sum_matches = abs(line_sum - best_total) < 0.01
+    indicative_count = sum(
+        1 for i in best_items if i.price_source.verification_status == "indicative_estimate"
+    )
+    summary_msg = (
+        f"{researched_applied} item(s) matched with semantically validated published online prices "
+        f"(subtype + price-band checked); {indicative_count} item(s) retained as indicative estimates."
+        if researched_applied > 0
+        else f"0 online listings passed subtype/price-band checks; all {indicative_count} item(s) use deterministic indicative estimates."
+    )
+
     return BudgetEvaluationResult(
         currency="INR",
         user_budget_inr=round(budget_inr, 2),
-        budget_tier=current_tier,
+        budget_tier=final_tier,
         floor_area_sqft=dimensions.floor_area_sqft,
         wall_area_sqft=dimensions.wall_area_sqft,
         item_breakdown=best_items,
@@ -581,6 +1467,19 @@ def estimate_renovation_budget(
         budget_validation_status=validation_status,
         was_revised=was_revised,
         revision_notes=revision_notes,
+        use_remaining_budget=use_remaining_budget,
+        pre_upgrade_estimated_cost_inr=pre_upgrade_total,
+        remaining_budget_used_inr=remaining_used,
+        can_use_remaining_budget=can_use_remaining,
+        upgrade_notes=upgrade_notes,
+        location_city=location_city.strip() if location_city and location_city.strip() else None,
+        researched_prices_applied=researched_applied,
+        indicative_items_count=indicative_count,
+        source_validation_summary=summary_msg,
+        line_items_sum_matches_total=sum_matches,
+        live_verification_status=live_verification_status,  # type: ignore[arg-type]
+        live_verification_message=live_verification_message,
+        can_retry_verification=can_retry_verification,
         is_budget_compliant=is_compliant,
         assumptions_disclaimer=ASSUMPTIONS_DISCLAIMER,
     )

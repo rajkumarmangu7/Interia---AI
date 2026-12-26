@@ -1,6 +1,8 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 
 export default function StatusAlert({ type = 'error', title, message, onDismiss, className = '' }) {
+  const { t } = useLanguage();
   if (!message) return null;
 
   const styles = {
@@ -36,7 +38,7 @@ export default function StatusAlert({ type = 'error', title, message, onDismiss,
           type="button"
           onClick={onDismiss}
           className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
-          aria-label="Dismiss"
+          aria-label={t('common.dismiss')}
         >
           <X className="w-4 h-4" />
         </button>

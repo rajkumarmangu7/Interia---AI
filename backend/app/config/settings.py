@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     groq_vision_max_tokens: int = Field(default=900, ge=256, le=4096)
     groq_timeout_seconds: int = Field(default=60, ge=5, le=300)
 
+    # Gemini (Source-Based Renovation Price Research with Google Search Grounding)
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_timeout_seconds: int = Field(default=60, ge=5, le=300)
+
     # Hugging Face CLIP
     clip_model_name: str = "openai/clip-vit-base-patch32"
     clip_device: Literal["auto", "cpu", "cuda"] = "auto"
@@ -101,17 +106,18 @@ class Settings(BaseSettings):
             cleaned = cleaned.split("=", 1)[1].strip()
         return cleaned
 
-    @field_validator("groq_api_key", mode="before")
+    @field_validator("groq_api_key", "gemini_api_key", mode="before")
     @classmethod
-    def normalize_groq_key(cls, value: str) -> str:
+    def normalize_api_key(cls, value: str, info) -> str:
         if not isinstance(value, str):
             return ""
         cleaned = value.strip()
-        if cleaned.upper().startswith("GROQ_API_KEY="):
+        expected_prefix = f"{info.field_name}="
+        while cleaned.lower().startswith(expected_prefix.lower()):
             cleaned = cleaned.split("=", 1)[1].strip()
         return cleaned
 
-    @field_validator("groq_vision_model", "groq_llm_model", mode="before")
+    @field_validator("groq_vision_model", "groq_llm_model", "gemini_model", mode="before")
     @classmethod
     def normalize_groq_model(cls, value: str, info) -> str:
         if not isinstance(value, str):

@@ -1,0 +1,73 @@
+services:
+  - type: web
+    name: interia-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.render.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: APP_NAME
+        value: Interia API
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: API_PREFIX
+        value: /api
+      - key: LOG_LEVEL
+        value: INFO
+      - key: MONGODB_DB_NAME
+        value: interia_ai
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "1440"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_VISION_MODEL
+        value: meta-llama/llama-4-scout-17b-16e-instruct
+      - key: GROQ_LLM_MODEL
+        value: llama-3.3-70b-versatile
+      - key: GROQ_TIMEOUT_SECONDS
+        value: "60"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_TIMEOUT_SECONDS
+        value: "60"
+      - key: CLIP_MODEL_NAME
+        value: openai/clip-vit-base-patch32
+      - key: CLIP_DEVICE
+        value: cpu
+      - key: IMAGE_GEN_PROVIDER
+        value: cloudflare
+      - key: IMAGE_GEN_TIMEOUT_SECONDS
+        value: "120"
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_IMG2IMG_MODEL
+        value: "@cf/black-forest-labs/flux-2-klein-4b"
+      - key: CLOUDFLARE_API_BASE_URL
+        value: https://api.cloudflare.com/client/v4
+      - key: CLOUDFLARE_OUTPUT_WIDTH
+        value: "768"
+      - key: CLOUDFLARE_OUTPUT_HEIGHT
+        value: "768"
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "10"

@@ -15,6 +15,7 @@ from app.routes import (
     auth,
     designs,
     image_generation,
+    pricing,
     recommendations,
     room_analysis,
     similarity,
@@ -127,6 +128,7 @@ def create_app() -> FastAPI:
     application.include_router(uploads.router, prefix=prefix)
     application.include_router(room_analysis.router, prefix=prefix)
     application.include_router(recommendations.router, prefix=prefix)
+    application.include_router(pricing.router, prefix=prefix)
     application.include_router(similarity.router, prefix=prefix)
     application.include_router(image_generation.router, prefix=prefix)
     application.include_router(designs.router, prefix=prefix)
@@ -158,6 +160,7 @@ def create_app() -> FastAPI:
             "status": "healthy" if db_ok else "degraded",
             "database": "connected" if db_ok else "disconnected",
             "groq_configured": bool(app_settings.groq_api_key),
+            "gemini_configured": bool(app_settings.gemini_api_key),
             "image_gen_provider": app_settings.image_gen_provider,
             "image_gen_configured": image_generation.image_generation_service.get_status().configured,
         }

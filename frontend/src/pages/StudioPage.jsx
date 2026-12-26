@@ -2,48 +2,80 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Calculator,
   Check,
+  Columns2,
   Download,
   Eye,
   FolderPlus,
   Image as ImageIcon,
   Layers,
+  Loader2,
   Palette,
   RefreshCw,
   Save,
+  SlidersHorizontal,
   Sparkles,
   UploadCloud,
   Wand2,
 } from 'lucide-react';
 import {
   analysisApi,
+  budgetApi,
   designsApi,
   imageGenApi,
+  pricingApi,
   recommendationsApi,
   similarityApi,
   uploadsApi,
 } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
-import { formatApiError, formatBytes, resolveMediaUrl } from '../utils/formatters';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  formatApiError,
+  formatBytes,
+  formatINR,
+  resolveMediaUrl,
+  validateRoomImageFile,
+} from '../utils/formatters';
 import BeforeAfterSlider from '../components/BeforeAfterSlider';
+import BudgetBreakdownPanel from '../components/BudgetBreakdownPanel';
 import StatusAlert from '../components/StatusAlert';
 
 const STEPS = [
-  { id: 'upload', num: '01', label: 'upload', title: 'Room Photo', Icon: UploadCloud },
-  { id: 'analysis', num: '02', label: 'vision', title: 'Vision Audit', Icon: Eye },
-  { id: 'recommendations', num: '03', label: 'design', title: 'AI Plan', Icon: Palette },
-  { id: 'similar', num: '04', label: 'match', title: 'Similarity', Icon: Layers },
-  { id: 'redesign', num: '05', label: 'render', title: 'Img2Img', Icon: Wand2 },
+  { id: 'upload', num: '01', titleKey: 'studio.steps.upload', Icon: UploadCloud },
+  { id: 'analysis', num: '02', titleKey: 'studio.steps.analysis', Icon: Eye },
+  { id: 'recommendations', num: '03', titleKey: 'studio.steps.recommendations', Icon: Palette },
+  { id: 'budget', num: '04', titleKey: 'studio.steps.budget', Icon: Calculator },
+  { id: 'similar', num: '05', titleKey: 'studio.steps.similar', Icon: Layers },
+  { id: 'redesign', num: '06', titleKey: 'studio.steps.redesign', Icon: Wand2 },
+];
+
+const REDESIGN_INTENSITY_PRESETS = [
+  { value: 0.35, labelKey: 'studio.redesign.presets.light', hintKey: 'studio.redesign.presets.lightHint' },
+  { value: 0.75, labelKey: 'studio.redesign.presets.full', hintKey: 'studio.redesign.presets.fullHint' },
+  { value: 0.90, labelKey: 'studio.redesign.presets.makeover', hintKey: 'studio.redesign.presets.makeoverHint' },
 ];
 
 const QUICK_STYLES = [
-  'Scandinavian',
+  'Modern',
+  'Contemporary',
   'Minimalist',
+  'Scandinavian',
+  'Industrial',
+  'Traditional Indian',
   'Modern Indian',
   'Japandi',
+  'Bohemian',
+  'Rustic',
   'Mid-Century Modern',
-  'Warm Contemporary',
+  'Art Deco',
+  'Coastal',
 ];
+
+const QUICK_BUDGETS_INR = [35000, 60000, 100000, 150000, 300000];
+
+const QUICK_ROOMS = ['bedroom', 'living room', 'kitchen', 'study room', 'dining room'];
 
 const QUICK_COLOURS = ['warm white', 'oak', 'charcoal', 'sage green', 'terracotta', 'linen beige'];
 
@@ -61,6 +93,14 @@ function isValidHex(value) {
 export default function StudioPage({ onStepChange }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { refreshSavedCount } = useAuth();
+  const {
+    t,
+    translateRoom,
+    translateStyle,
+    translateColour,
+    translateBudgetTier,
+    translateBudgetStatus,
+  } = useLanguage();
   const fileInputRef = useRef(null);
 
   const initialStep = searchParams.get('step') || 'upload';
@@ -84,21 +124,31 @@ export default function StudioPage({ onStepChange }) {
   const [analyzing, setAnalyzing] = useState(false);
   const [visionResult, setVisionResult] = useState(null);
 
-  // Step 3: Recommendations
-  const [roomType, setRoomType] = useState(searchParams.get('roomType') || 'living room');
-  const [designStyle, setDesignStyle] = useState(searchParams.get('style') || 'Scandinavian');
-  const [budget, setBudget] = useState('$2,000 – $4,000');
-  const [dimLength, setDimLength] = useState('');
-  const [dimWidth, setDimWidth] = useState('');
-  const [dimHeight, setDimHeight] = useState('');
+  // Step 3 & 4: Manual Room Dimensions, INR Budget & Recommendations
+  const [roomType, setRoomType] = useState(searchParams.get('roomType') || 'bedroom');
+  const [designStyle, setDesignStyle] = useState(searchParams.get('style') || 'Modern Indian');
+  const [budgetInr, setBudgetInr] = useState('60000');
+  const [dimLength, setDimLength] = useState('12');
+  const [dimWidth, setDimWidth] = useState('10');
+  const [dimHeight, setDimHeight] = useState('9');
   const [dimUnit, setDimUnit] = useState('ft');
-  const [preferredColoursText, setPreferredColoursText] = useState('warm white, natural oak, sage');
-  const [furniturePrefsText, setFurniturePrefsText] = useState('low-profile sofa, tripod lamp, indoor plants');
+  const [includeFlooringReplacement, setIncludeFlooringReplacement] = useState(false);
+  const [includeWardrobeOrStorage, setIncludeWardrobeOrStorage] = useState(true);
+  const [useRemainingBudget, setUseRemainingBudget] = useState(false);
+  const [locationCity, setLocationCity] = useState('Bengaluru');
+  const [useResearchedPrices, setUseResearchedPrices] = useState(true);
+  const [pricingStatus, setPricingStatus] = useState(null);
+  const [researchingPrices, setResearchingPrices] = useState(false);
+  const [preferredColoursText, setPreferredColoursText] = useState('warm white, natural oak, sage green');
+  const [furniturePrefsText, setFurniturePrefsText] = useState('');
   const [additionalInstructions, setAdditionalInstructions] = useState('');
   const [recommending, setRecommending] = useState(false);
+  const [estimatingBudget, setEstimatingBudget] = useState(false);
+  const [budgetEvaluation, setBudgetEvaluation] = useState(null);
+  const [budgetEvalSignature, setBudgetEvalSignature] = useState(null);
   const [recommendationsResult, setRecommendationsResult] = useState(null);
 
-  // Step 4: Similarity
+  // Step 5: Similarity
   const [simTopK, setSimTopK] = useState(6);
   const [simStyleFilter, setSimStyleFilter] = useState('');
   const [simRoomFilter, setSimRoomFilter] = useState('');
@@ -107,9 +157,9 @@ export default function StudioPage({ onStepChange }) {
   const [similarityResults, setSimilarityResults] = useState([]);
   const [similarityMeta, setSimilarityMeta] = useState(null);
 
-  // Step 5: Image Generation
+  // Step 6: Exact-Room Image-to-Image Redesign
   const [genStatus, setGenStatus] = useState(null);
-  const [strength, setStrength] = useState(0.65);
+  const [strength, setStrength] = useState(0.8);
   const [customPrompt, setCustomPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState(
     'blurry, distorted, warped walls, low quality, cartoon, watermark, text'
@@ -117,6 +167,8 @@ export default function StudioPage({ onStepChange }) {
   const [includeRecsInPrompt, setIncludeRecsInPrompt] = useState(true);
   const [generatingImg, setGeneratingImg] = useState(false);
   const [generatedResult, setGeneratedResult] = useState(null);
+  const [generatedVariations, setGeneratedVariations] = useState([]);
+  const [compareMode, setCompareMode] = useState('side-by-side');
 
   // Global status / saving
   const [savingProject, setSavingProject] = useState(false);
@@ -163,6 +215,13 @@ export default function StudioPage({ onStepChange }) {
       })
       .catch(() => {});
 
+    pricingApi
+      .getStatus()
+      .then((st) => {
+        if (active) setPricingStatus(st);
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
@@ -186,6 +245,7 @@ export default function StudioPage({ onStepChange }) {
 
         if (design.room_details) {
           if (design.room_details.room_type) setRoomType(design.room_details.room_type);
+          if (design.room_details.location_city) setLocationCity(design.room_details.location_city);
           const dims = design.room_details.dimensions;
           if (dims) {
             if (dims.length) setDimLength(String(dims.length));
@@ -197,13 +257,25 @@ export default function StudioPage({ onStepChange }) {
         if (design.design_preferences) {
           const prefs = design.design_preferences;
           if (prefs.design_style) setDesignStyle(prefs.design_style);
-          if (prefs.budget) setBudget(prefs.budget);
+          if (prefs.budget_inr) {
+            setBudgetInr(String(prefs.budget_inr));
+          } else if (typeof prefs.budget === 'string') {
+            const digits = prefs.budget.replace(/[^\d.]/g, '');
+            if (digits) setBudgetInr(digits);
+          }
           if (Array.isArray(prefs.preferred_colours)) {
             setPreferredColoursText(prefs.preferred_colours.join(', '));
           }
           if (Array.isArray(prefs.furniture_preferences)) {
             setFurniturePrefsText(prefs.furniture_preferences.join(', '));
           }
+          if (prefs.budget_evaluation) {
+            setBudgetEvaluation(prefs.budget_evaluation);
+            setUseRemainingBudget(Boolean(prefs.budget_evaluation.use_remaining_budget));
+          }
+        }
+        if (design.room_details?.budget_evaluation && !design.design_preferences?.budget_evaluation) {
+          setBudgetEvaluation(design.room_details.budget_evaluation);
         }
         if (design.room_analysis) {
           setVisionResult({
@@ -262,6 +334,11 @@ export default function StudioPage({ onStepChange }) {
 
   const handleFileUpload = useCallback(async (file) => {
     if (!file) return;
+    const validationError = validateRoomImageFile(file);
+    if (validationError) {
+      setAlert({ type: 'error', message: validationError });
+      return;
+    }
     setUploading(true);
     setAlert({ type: '', message: '' });
     try {
@@ -270,20 +347,25 @@ export default function StudioPage({ onStepChange }) {
       setSelectedImage(uploaded);
       setVisionResult(null);
       setGeneratedResult(null);
+      setGeneratedVariations([]);
       setAlert({
         type: 'success',
-        message: `Uploaded "${uploaded.original_filename}" (${uploaded.width}×${uploaded.height}).`,
+        message: t('studio.messages.uploaded', {
+          name: uploaded.original_filename,
+          w: uploaded.width,
+          h: uploaded.height,
+        }),
       });
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
     } finally {
       setUploading(false);
     }
-  }, []);
+  }, [t]);
 
   const handleRunVision = async () => {
     if (!selectedImage?.image_id) {
-      setAlert({ type: 'warning', message: 'Select or upload a room image first.' });
+      setAlert({ type: 'warning', message: t('studio.messages.selectImageFirst') });
       return;
     }
     setAnalyzing(true);
@@ -298,7 +380,7 @@ export default function StudioPage({ onStepChange }) {
       if (est && est !== 'uncertain') {
         setRoomType(est);
       }
-      setAlert({ type: 'success', message: `Groq Vision audit completed via ${res.model}.` });
+      setAlert({ type: 'success', message: t('studio.messages.visionDone', { model: res.model }) });
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
     } finally {
@@ -306,20 +388,160 @@ export default function StudioPage({ onStepChange }) {
     }
   };
 
+  const buildDimensionsPayload = () => {
+    const l = Number(dimLength);
+    const w = Number(dimWidth);
+    const h = dimHeight ? Number(dimHeight) : null;
+    if (!Number.isFinite(l) || l <= 0 || !Number.isFinite(w) || w <= 0) {
+      return null;
+    }
+    return {
+      length: l,
+      width: w,
+      height: h && Number.isFinite(h) && h > 0 ? h : null,
+      unit: dimUnit,
+    };
+  };
+
+  const currentBudgetSignature = useMemo(
+    () =>
+      JSON.stringify({
+        roomType: roomType.trim().toLowerCase(),
+        dimLength: String(dimLength),
+        dimWidth: String(dimWidth),
+        dimHeight: String(dimHeight),
+        dimUnit,
+        budgetInr: String(budgetInr),
+        locationCity: locationCity.trim().toLowerCase(),
+        useResearchedPrices,
+        includeFlooringReplacement,
+        includeWardrobeOrStorage,
+        useRemainingBudget,
+        furniturePrefsText: furniturePrefsText.trim().toLowerCase(),
+        additionalInstructions: additionalInstructions.trim().toLowerCase(),
+      }),
+    [
+      roomType,
+      dimLength,
+      dimWidth,
+      dimHeight,
+      dimUnit,
+      budgetInr,
+      locationCity,
+      useResearchedPrices,
+      includeFlooringReplacement,
+      includeWardrobeOrStorage,
+      useRemainingBudget,
+      furniturePrefsText,
+      additionalInstructions,
+    ]
+  );
+
+  const isBudgetEvalStale = Boolean(
+    budgetEvaluation && budgetEvalSignature && budgetEvalSignature !== currentBudgetSignature
+  );
+
+  const handleEstimateBudget = async (e, overrideUseRemaining, forceRetryResearch = false) => {
+    e?.preventDefault?.();
+    const dimensions = buildDimensionsPayload();
+    const budgetNum = Number(budgetInr);
+    if (!dimensions) {
+      setAlert({ type: 'warning', message: t('studio.messages.needDimsEstimate') });
+      return;
+    }
+    if (!Number.isFinite(budgetNum) || budgetNum <= 0) {
+      setAlert({ type: 'warning', message: t('studio.messages.needBudgetEstimate') });
+      return;
+    }
+    const effectiveUseRemaining =
+      typeof overrideUseRemaining === 'boolean' ? overrideUseRemaining : useRemainingBudget;
+    if (typeof overrideUseRemaining === 'boolean') {
+      setUseRemainingBudget(overrideUseRemaining);
+    }
+
+    setEstimatingBudget(true);
+    setAlert({ type: '', message: '' });
+    try {
+      const res = await budgetApi.estimate({
+        room_type: roomType.trim(),
+        dimensions,
+        budget_inr: budgetNum,
+        design_style: designStyle.trim() || null,
+        location_city: locationCity.trim() || null,
+        include_flooring_replacement: includeFlooringReplacement,
+        include_wardrobe_or_storage: includeWardrobeOrStorage,
+        furniture_preferences: parseCommaList(furniturePrefsText),
+        additional_instructions: additionalInstructions.trim() || null,
+        use_remaining_budget: effectiveUseRemaining,
+        use_researched_prices: true,
+        auto_research_prices: true,
+        force_retry_research: Boolean(forceRetryResearch),
+      });
+      setBudgetEvaluation(res);
+      setBudgetEvalSignature(
+        JSON.stringify({
+          roomType: roomType.trim().toLowerCase(),
+          dimLength: String(dimLength),
+          dimWidth: String(dimWidth),
+          dimHeight: String(dimHeight),
+          dimUnit,
+          budgetInr: String(budgetInr),
+          locationCity: locationCity.trim().toLowerCase(),
+          useResearchedPrices,
+          includeFlooringReplacement,
+          includeWardrobeOrStorage,
+          useRemainingBudget: effectiveUseRemaining,
+          furniturePrefsText: furniturePrefsText.trim().toLowerCase(),
+          additionalInstructions: additionalInstructions.trim().toLowerCase(),
+        })
+      );
+      setAlert({
+        type:
+          res.budget_validation_status === 'insufficient_budget' ||
+          res.live_verification_status === 'grounding_quota_exceeded'
+            ? 'warning'
+            : 'success',
+        message:
+          effectiveUseRemaining && res.remaining_budget_used_inr > 0
+            ? t('studio.messages.estUpgraded', {
+                total: formatINR(res.total_estimated_cost_inr),
+                used: formatINR(res.remaining_budget_used_inr),
+              })
+            : res.live_verification_status === 'grounding_quota_exceeded'
+            ? t('studio.messages.estQuota', { total: formatINR(res.total_estimated_cost_inr) })
+            : t('studio.messages.estDone', {
+                total: formatINR(res.total_estimated_cost_inr),
+                status: translateBudgetStatus(res.budget_validation_status),
+              }),
+      });
+    } catch (err) {
+      setAlert({ type: 'error', message: formatApiError(err) });
+    } finally {
+      setEstimatingBudget(false);
+    }
+  };
+
+  // Keep reference to pricingStatus & researchingPrices to avoid unused warnings if referenced later
+  void pricingStatus;
+  void researchingPrices;
+  void setResearchingPrices;
+  void setUseResearchedPrices;
+  void pricingApi;
+
   const handleGenerateRecommendations = async (e) => {
     e?.preventDefault();
+    const dimensions = buildDimensionsPayload();
+    const budgetNum = Number(budgetInr);
+    if (!dimensions) {
+      setAlert({ type: 'warning', message: t('studio.messages.needDimsPlan') });
+      return;
+    }
+    if (!Number.isFinite(budgetNum) || budgetNum <= 0) {
+      setAlert({ type: 'warning', message: t('studio.messages.needBudgetPlan') });
+      return;
+    }
     setRecommending(true);
     setAlert({ type: '', message: '' });
-
-    const dimensions =
-      dimLength || dimWidth || dimHeight
-        ? {
-            length: dimLength ? Number(dimLength) : null,
-            width: dimWidth ? Number(dimWidth) : null,
-            height: dimHeight ? Number(dimHeight) : null,
-            unit: dimUnit,
-          }
-        : null;
 
     try {
       const res = await recommendationsApi.generate({
@@ -328,13 +550,21 @@ export default function StudioPage({ onStepChange }) {
         room_type: roomType.trim(),
         dimensions,
         design_style: designStyle.trim(),
+        location_city: locationCity.trim() || null,
         preferred_colours: parseCommaList(preferredColoursText),
         furniture_preferences: parseCommaList(furniturePrefsText),
-        budget: budget.trim(),
+        budget_inr: budgetNum,
+        include_flooring_replacement: includeFlooringReplacement,
+        include_wardrobe_or_storage: includeWardrobeOrStorage,
+        use_remaining_budget: useRemainingBudget,
         additional_instructions: additionalInstructions.trim() || null,
       });
       setRecommendationsResult(res);
-      setAlert({ type: 'success', message: `Design recommendations generated via ${res.model}.` });
+      if (res.budget_evaluation) {
+        setBudgetEvaluation(res.budget_evaluation);
+        setBudgetEvalSignature(currentBudgetSignature);
+      }
+      setAlert({ type: 'success', message: t('studio.messages.recsDone', { model: res.model }) });
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
     } finally {
@@ -345,7 +575,7 @@ export default function StudioPage({ onStepChange }) {
   const handleSearchSimilar = async (e) => {
     e?.preventDefault();
     if (!selectedImage?.image_id) {
-      setAlert({ type: 'warning', message: 'Upload or select a room image first.' });
+      setAlert({ type: 'warning', message: t('studio.messages.selectImageFirst') });
       return;
     }
     setSearchingSim(true);
@@ -376,7 +606,10 @@ export default function StudioPage({ onStepChange }) {
       const res = await similarityApi.reindex();
       setAlert({
         type: 'success',
-        message: `Indexed ${res.total_indexed} reference images using ${res.clip_model}.`,
+        message: t('studio.messages.indexedRefs', {
+          count: res.total_indexed,
+          model: res.clip_model,
+        }),
       });
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
@@ -388,24 +621,63 @@ export default function StudioPage({ onStepChange }) {
   const handleGenerateImage = async (e) => {
     e?.preventDefault();
     if (!selectedImage?.image_id) {
-      setAlert({ type: 'warning', message: 'Upload or select a room image first.' });
+      setAlert({ type: 'warning', message: t('studio.messages.selectImageFirst') });
+      return;
+    }
+    const dimensions = buildDimensionsPayload();
+    const budgetNum = Number(budgetInr);
+    if (!dimensions) {
+      setAlert({ type: 'warning', message: t('studio.messages.needDimsRedesign') });
+      return;
+    }
+    if (!Number.isFinite(budgetNum) || budgetNum <= 0) {
+      setAlert({ type: 'warning', message: t('studio.messages.needBudgetRedesign') });
       return;
     }
     setGeneratingImg(true);
     setAlert({ type: '', message: '' });
     try {
+      const detectedRoom = visionResult?.analysis?.room_type_estimate;
+      const effectiveRoomType =
+        roomType.trim() || (detectedRoom && detectedRoom !== 'uncertain' ? detectedRoom : 'room');
+      const recsMatchRoom =
+        recommendationsResult &&
+        (!recommendationsResult.room_type ||
+          recommendationsResult.room_type.trim().toLowerCase() === effectiveRoomType.toLowerCase());
+
       const res = await imageGenApi.generateRedesign({
         image_id: selectedImage.image_id,
         design_style: designStyle.trim(),
-        room_type: roomType.trim(),
+        room_type: effectiveRoomType,
+        dimensions,
+        budget_inr: budgetNum,
+        budget_evaluation: isBudgetEvalStale ? null : budgetEvaluation || null,
         preferred_colours: parseCommaList(preferredColoursText),
-        recommendations: includeRecsInPrompt ? recommendationsResult?.recommendations || null : null,
+        recommendations:
+          includeRecsInPrompt && recsMatchRoom ? recommendationsResult?.recommendations || null : null,
         custom_prompt: customPrompt.trim() || null,
         strength: Number(strength),
         negative_prompt: negativePrompt.trim() || null,
       });
-      setGeneratedResult(res);
-      setAlert({ type: 'success', message: `Redesigned image generated via ${res.provider}.` });
+      const enrichedResult = {
+        ...res,
+        _style: designStyle.trim(),
+        _strength: Number(strength),
+        _createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setGeneratedResult(enrichedResult);
+      setGeneratedVariations((prev) => [enrichedResult, ...prev]);
+      const tierPart = res.budget_tier
+        ? ` (${t('studio.redesign.tierSuffix', { tier: translateBudgetTier(res.budget_tier) })})`
+        : '';
+      setAlert({
+        type: 'success',
+        message: t('studio.messages.redesignDone', {
+          style: translateStyle(designStyle.trim()),
+          provider: res.provider,
+          tierPart,
+        }),
+      });
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
     } finally {
@@ -415,31 +687,29 @@ export default function StudioPage({ onStepChange }) {
 
   const handleSaveProject = async () => {
     if (!projectName.trim() || projectName.trim().length < 2) {
-      setAlert({ type: 'warning', message: 'Please enter a project name (at least 2 characters).' });
+      setAlert({ type: 'warning', message: t('studio.messages.needProjectName') });
       return;
     }
     setSavingProject(true);
     setAlert({ type: '', message: '' });
 
+    const dimensions = buildDimensionsPayload();
+    const budgetNum = Number(budgetInr);
     const payload = {
       project_name: projectName.trim(),
       room_details: {
         room_type: roomType.trim(),
-        dimensions:
-          dimLength || dimWidth || dimHeight
-            ? {
-                length: dimLength ? Number(dimLength) : null,
-                width: dimWidth ? Number(dimWidth) : null,
-                height: dimHeight ? Number(dimHeight) : null,
-                unit: dimUnit,
-              }
-            : null,
+        location_city: locationCity.trim() || null,
+        dimensions,
+        budget_inr: Number.isFinite(budgetNum) && budgetNum > 0 ? budgetNum : null,
       },
       design_preferences: {
         design_style: designStyle.trim(),
         preferred_colours: parseCommaList(preferredColoursText),
         furniture_preferences: parseCommaList(furniturePrefsText),
-        budget: budget.trim(),
+        budget_inr: Number.isFinite(budgetNum) && budgetNum > 0 ? budgetNum : null,
+        budget: Number.isFinite(budgetNum) && budgetNum > 0 ? formatINR(budgetNum) : null,
+        budget_evaluation: budgetEvaluation || null,
       },
       uploaded_image_id: selectedImage?.image_id || null,
       uploaded_image_path: selectedImage?.relative_path || null,
@@ -460,8 +730,8 @@ export default function StudioPage({ onStepChange }) {
       setAlert({
         type: 'success',
         message: loadedDesignId
-          ? `Project "${saved.project_name}" updated in MongoDB.`
-          : `Project "${saved.project_name}" saved to your portfolio.`,
+          ? t('studio.messages.projectUpdated', { name: saved.project_name })
+          : t('studio.messages.projectSaved', { name: saved.project_name }),
       });
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
@@ -490,10 +760,10 @@ export default function StudioPage({ onStepChange }) {
       <div className="pb-6 border-b border-[#C7C5C0] flex flex-col xl:flex-row xl:items-end justify-between gap-6">
         <div>
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#706F6C] mb-1.5">
-            {loadedDesignId ? 'editing saved project' : 'interactive ai workspace'}
+            {loadedDesignId ? t('studio.editingSaved') : t('studio.interactiveWorkspace')}
           </p>
-          <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.04em] text-[#343434]">
-            design studio
+          <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.03em] text-[#343434]">
+            {t('studio.pageTitle')}
           </h1>
         </div>
 
@@ -503,7 +773,7 @@ export default function StudioPage({ onStepChange }) {
             type="text"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
-            placeholder="Project title..."
+            placeholder={t('studio.projectTitlePlaceholder')}
             className="bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm text-[#242423] focus:outline-none focus:border-[#343434] min-w-[210px]"
           />
           <button
@@ -513,27 +783,34 @@ export default function StudioPage({ onStepChange }) {
             className="bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.1em] px-5 py-2.5 inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             {loadedDesignId ? <Save className="w-3.5 h-3.5" /> : <FolderPlus className="w-3.5 h-3.5" />}
-            <span>{savingProject ? 'saving...' : loadedDesignId ? 'update project' : 'save project'}</span>
+            <span>
+              {savingProject
+                ? t('common.saving')
+                : loadedDesignId
+                ? t('studio.updateProject')
+                : t('studio.saveProject')}
+            </span>
           </button>
           {savedDesignRecord && (
             <Link
               to={`/projects/${savedDesignRecord.id}`}
               className="text-xs font-medium text-[#343434] border-b border-[#343434] px-1 py-1 text-center whitespace-nowrap"
             >
-              view saved →
+              {t('studio.viewSaved')}
             </Link>
           )}
         </div>
       </div>
 
       {/* Horizontal Stepper Navigation */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 border border-[#C7C5C0] bg-[#EAE9E6]">
-        {STEPS.map(({ id, num, title, Icon }) => {
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border border-[#C7C5C0] bg-[#EAE9E6]">
+        {STEPS.map(({ id, num, titleKey, Icon }) => {
           const isActive = activeStep === id;
           const isDone =
             (id === 'upload' && Boolean(selectedImage)) ||
             (id === 'analysis' && Boolean(visionResult)) ||
             (id === 'recommendations' && Boolean(recommendationsResult)) ||
+            (id === 'budget' && Boolean(budgetEvaluation)) ||
             (id === 'similar' && similarityResults.length > 0) ||
             (id === 'redesign' && Boolean(generatedResult));
           return (
@@ -553,7 +830,7 @@ export default function StudioPage({ onStepChange }) {
                 >
                   {num}
                 </span>
-                <span className="text-xs font-semibold tracking-wide">{title}</span>
+                <span className="text-xs font-semibold tracking-wide">{t(titleKey)}</span>
               </div>
               {isDone && !isActive ? (
                 <Check className="w-4 h-4 text-[#1E462B]" />
@@ -603,23 +880,20 @@ export default function StudioPage({ onStepChange }) {
               />
               <UploadCloud className="w-8 h-8 mx-auto text-[#343434] mb-3" strokeWidth={1.5} />
               <p className="font-display text-lg font-bold text-[#242423] mb-1">
-                {uploading ? 'Uploading & validating image...' : 'Drop a room photo here'}
+                {uploading ? t('studio.upload.uploading') : t('studio.upload.dropHere')}
               </p>
-              <p className="text-xs text-[#6E6D6A]">
-                JPG, JPEG, PNG or WEBP · Max 10 MB · Stored securely to your account
-              </p>
+              <p className="text-xs text-[#6E6D6A]">{t('studio.upload.hint')}</p>
             </div>
 
-            {/* Uploaded Library */}
             <div>
               <div className="flex items-center justify-between mb-3">
                 <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">
-                  your uploaded rooms ({uploads.length})
+                  {t('studio.upload.yourRooms', { count: uploads.length })}
                 </p>
               </div>
               {uploads.length === 0 ? (
                 <p className="text-sm text-[#6E6D6A] bg-[#EAE9E6] border border-[#C7C5C0] p-5">
-                  No rooms uploaded yet. Upload your first photograph above to begin.
+                  {t('studio.upload.noRooms')}
                 </p>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-[340px] overflow-y-auto pr-1">
@@ -657,14 +931,13 @@ export default function StudioPage({ onStepChange }) {
             </div>
           </div>
 
-          {/* Active Image Preview */}
           <div className="lg:col-span-6 bg-[#EAE9E6] border border-[#C7C5C0] p-6 flex flex-col justify-between">
             {selectedImage ? (
               <>
                 <div>
                   <div className="flex items-center justify-between mb-3">
                     <span className="text-[11px] uppercase tracking-widest text-[#706F6C]">
-                      active canvas image
+                      {t('studio.upload.activeCanvas')}
                     </span>
                     <span className="text-xs font-mono text-[#464543]">
                       {selectedImage.width ? `${selectedImage.width}×${selectedImage.height}px` : ''}
@@ -679,7 +952,7 @@ export default function StudioPage({ onStepChange }) {
                   </div>
                   <p className="text-sm font-medium text-[#242423]">{selectedImage.original_filename}</p>
                   <p className="text-xs text-[#6E6D6A] font-mono mt-0.5">
-                    ID: {selectedImage.image_id}
+                    {t('studio.upload.idLabel')}: {selectedImage.image_id}
                   </p>
                 </div>
 
@@ -689,7 +962,7 @@ export default function StudioPage({ onStepChange }) {
                     onClick={() => switchStep('analysis')}
                     className="bg-[#343434] hover:bg-[#222221] text-white text-xs uppercase tracking-[0.1em] px-6 py-3 inline-flex items-center gap-2 cursor-pointer"
                   >
-                    <span>proceed to vision audit</span>
+                    <span>{t('studio.upload.proceedVision')}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                   <button
@@ -697,14 +970,14 @@ export default function StudioPage({ onStepChange }) {
                     onClick={() => switchStep('redesign')}
                     className="border border-[#343434] text-[#343434] hover:bg-[#343434] hover:text-white text-xs uppercase tracking-[0.1em] px-5 py-3 transition-colors cursor-pointer"
                   >
-                    skip to img2img redesign
+                    {t('studio.upload.skipRedesign')}
                   </button>
                 </div>
               </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center py-20 text-center">
                 <ImageIcon className="w-8 h-8 text-[#9A9894] mb-3" strokeWidth={1.4} />
-                <p className="text-sm text-[#5B5A57]">Select or upload a room image to preview it here.</p>
+                <p className="text-sm text-[#5B5A57]">{t('studio.upload.emptyPreview')}</p>
               </div>
             )}
           </div>
@@ -717,30 +990,30 @@ export default function StudioPage({ onStepChange }) {
           <div className="lg:col-span-4 space-y-5">
             <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6 space-y-4">
               <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">
-                groq vision inspection
+                {t('studio.analysis.eyebrow')}
               </p>
               {selectedImage ? (
                 <img
                   src={selectedImageUrl}
-                  alt="Selected room"
+                  alt={t('studio.upload.activeCanvas')}
                   className="w-full h-44 object-cover border border-[#C7C5C0]"
                 />
               ) : (
                 <div className="p-4 border border-dashed border-[#8D8B86] text-xs text-[#6E6D6A]">
-                  No room image selected. Return to Step 01 to upload one.
+                  {t('studio.analysis.noImage')}
                 </div>
               )}
 
               <div>
                 <label className="block text-[11px] uppercase tracking-[0.1em] text-[#5B5A57] mb-2">
-                  Additional Context (Optional)
+                  {t('studio.analysis.contextLabel')}
                 </label>
                 <textarea
                   rows={3}
                   maxLength={500}
                   value={visionContext}
                   onChange={(e) => setVisionContext(e.target.value)}
-                  placeholder="e.g. North-facing apartment living room, looking to keep the existing hardwood floor..."
+                  placeholder={t('studio.analysis.contextPlaceholder')}
                   className="w-full bg-[#F5F4F2] border border-[#C7C5C0] p-3 text-sm focus:outline-none focus:border-[#343434]"
                 />
               </div>
@@ -752,7 +1025,7 @@ export default function StudioPage({ onStepChange }) {
                 className="w-full bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.12em] py-3.5 px-5 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>{analyzing ? 'analyzing with groq vision...' : 'run vision analysis'}</span>
+                <span>{analyzing ? t('studio.analysis.analyzing') : t('studio.analysis.runBtn')}</span>
               </button>
             </div>
           </div>
@@ -762,24 +1035,22 @@ export default function StudioPage({ onStepChange }) {
               <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-12 text-center space-y-3">
                 <Eye className="w-7 h-7 mx-auto text-[#706F6C]" strokeWidth={1.5} />
                 <h2 className="font-display text-xl font-bold text-[#242423]">
-                  Ready for structural room inspection
+                  {t('studio.analysis.emptyTitle')}
                 </h2>
                 <p className="text-sm text-[#5B5A57] max-w-md mx-auto">
-                  Groq Vision extracts furniture, flooring, walls, windows, lighting, observed colors,
-                  and spatial improvement opportunities directly from your photograph.
+                  {t('studio.analysis.emptyDesc')}
                 </p>
               </div>
             ) : (
               <div className="space-y-6">
-                {/* Summary Header */}
                 <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="bg-[#343434] text-white text-[11px] uppercase tracking-wider px-2.5 py-1">
-                        {visionResult.analysis.room_type_estimate}
+                        {translateRoom(visionResult.analysis.room_type_estimate)}
                       </span>
                       <span className="text-[11px] font-mono text-[#6E6D6A]">
-                        model: {visionResult.model}
+                        {t('studio.analysis.modelLabel')}: {visionResult.model}
                       </span>
                     </div>
                     <button
@@ -787,7 +1058,7 @@ export default function StudioPage({ onStepChange }) {
                       onClick={() => switchStep('recommendations')}
                       className="text-xs font-semibold text-[#242423] border-b border-[#242423] pb-0.5 cursor-pointer"
                     >
-                      use analysis in ai plan →
+                      {t('studio.analysis.useInPlan')}
                     </button>
                   </div>
 
@@ -798,7 +1069,7 @@ export default function StudioPage({ onStepChange }) {
                   {visionResult.analysis.color_palette_observed?.length > 0 && (
                     <div>
                       <p className="text-[11px] uppercase tracking-wider text-[#706F6C] mb-2">
-                        Observed Palette
+                        {t('studio.analysis.observedPalette')}
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {visionResult.analysis.color_palette_observed.map((c, idx) => (
@@ -814,23 +1085,22 @@ export default function StudioPage({ onStepChange }) {
                   )}
                 </div>
 
-                {/* Categorized Detected Elements */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {[
-                    { key: 'furniture', title: 'Furniture' },
-                    { key: 'flooring', title: 'Flooring' },
-                    { key: 'walls', title: 'Walls' },
-                    { key: 'lighting', title: 'Lighting' },
-                    { key: 'windows', title: 'Windows' },
-                    { key: 'doors', title: 'Doors' },
-                    { key: 'decorations', title: 'Decorations' },
-                  ].map(({ key, title }) => {
+                    { key: 'furniture', titleKey: 'studio.analysis.furniture' },
+                    { key: 'flooring', titleKey: 'studio.analysis.flooring' },
+                    { key: 'walls', titleKey: 'studio.analysis.walls' },
+                    { key: 'lighting', titleKey: 'studio.analysis.lighting' },
+                    { key: 'windows', titleKey: 'studio.analysis.windows' },
+                    { key: 'doors', titleKey: 'studio.analysis.doors' },
+                    { key: 'decorations', titleKey: 'studio.analysis.decorations' },
+                  ].map(({ key, titleKey }) => {
                     const items = visionResult.analysis[key] || [];
                     if (items.length === 0) return null;
                     return (
                       <div key={key} className="bg-[#EAE9E6] border border-[#C7C5C0] p-5 space-y-3">
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[#242423]">
-                          {title} ({items.length})
+                          {t(titleKey)} ({items.length})
                         </h3>
                         <div className="space-y-2.5">
                           {items.map((el, i) => (
@@ -846,9 +1116,9 @@ export default function StudioPage({ onStepChange }) {
                               </div>
                               {el.description && <p className="text-[#5B5A57]">{el.description}</p>}
                               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#706F6C]">
-                                {el.color && <span>Color: {el.color}</span>}
-                                {el.material && <span>Material: {el.material}</span>}
-                                {el.condition && <span>Condition: {el.condition}</span>}
+                                {el.color && <span>{t('studio.analysis.color')}: {el.color}</span>}
+                                {el.material && <span>{t('studio.analysis.material')}: {el.material}</span>}
+                                {el.condition && <span>{t('studio.analysis.condition')}: {el.condition}</span>}
                               </div>
                             </div>
                           ))}
@@ -858,12 +1128,11 @@ export default function StudioPage({ onStepChange }) {
                   })}
                 </div>
 
-                {/* Layout Notes & Improvements */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {visionResult.analysis.space_and_layout_notes && (
                     <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-5">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#242423] mb-2">
-                        Space &amp; Layout Notes
+                        {t('studio.analysis.layoutNotes')}
                       </h3>
                       <p className="text-xs leading-relaxed text-[#4E4D4A]">
                         {visionResult.analysis.space_and_layout_notes}
@@ -873,7 +1142,7 @@ export default function StudioPage({ onStepChange }) {
                   {visionResult.analysis.improvement_areas?.length > 0 && (
                     <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-5">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#242423] mb-2">
-                        Improvement Areas
+                        {t('studio.analysis.improvementAreas')}
                       </h3>
                       <ul className="list-disc pl-4 space-y-1 text-xs text-[#4E4D4A]">
                         {visionResult.analysis.improvement_areas.map((tip, idx) => (
@@ -897,13 +1166,13 @@ export default function StudioPage({ onStepChange }) {
             className="lg:col-span-5 bg-[#EAE9E6] border border-[#C7C5C0] p-6 space-y-4 self-start"
           >
             <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">
-              design brief parameters
+              {t('studio.recommendations.eyebrow')}
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1.5">
-                  Room Type *
+                  {t('studio.recommendations.roomType')}
                 </label>
                 <input
                   type="text"
@@ -916,22 +1185,48 @@ export default function StudioPage({ onStepChange }) {
               </div>
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1.5">
-                  Budget *
+                  {t('studio.recommendations.budgetInr')}
                 </label>
                 <input
-                  type="text"
+                  type="number"
                   required
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                  placeholder="e.g. $2,500"
-                  className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm"
+                  min={1000}
+                  max={50000000}
+                  step={500}
+                  value={budgetInr}
+                  onChange={(e) => setBudgetInr(e.target.value)}
+                  placeholder="60000"
+                  className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm font-mono"
                 />
+                {Number(budgetInr) > 0 && (
+                  <p className="text-[11px] text-[#5B5A57] mt-1 font-medium">
+                    {t('studio.recommendations.formatted')}:{' '}
+                    <strong className="text-[#242423]">{formatINR(budgetInr)}</strong>
+                  </p>
+                )}
               </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_BUDGETS_INR.map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setBudgetInr(String(amt))}
+                  className={`text-[11px] px-2.5 py-1 border cursor-pointer font-mono transition-colors ${
+                    Number(budgetInr) === amt
+                      ? 'bg-[#343434] text-white border-[#343434]'
+                      : 'bg-[#F5F4F2] text-[#464543] border-[#C7C5C0] hover:border-[#343434]'
+                  }`}
+                >
+                  {formatINR(amt)}
+                </button>
+              ))}
             </div>
 
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1.5">
-                Design Style *
+                {t('studio.recommendations.designStyle')}
               </label>
               <input
                 type="text"
@@ -953,42 +1248,45 @@ export default function StudioPage({ onStepChange }) {
                         : 'bg-[#F5F4F2] text-[#464543] border-[#C7C5C0] hover:border-[#343434]'
                     }`}
                   >
-                    {st}
+                    {translateStyle(st)}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Dimensions */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-[11px] uppercase tracking-wider text-[#5B5A57]">
-                  Dimensions (Optional)
+                  {t('studio.recommendations.manualDimensions')}
                 </label>
                 <select
                   value={dimUnit}
                   onChange={(e) => setDimUnit(e.target.value)}
                   className="bg-[#F5F4F2] border border-[#C7C5C0] text-xs px-2 py-0.5"
                 >
-                  <option value="ft">ft</option>
-                  <option value="m">m</option>
+                  <option value="ft">{t('studio.recommendations.feet')}</option>
+                  <option value="m">{t('studio.recommendations.metres')}</option>
                 </select>
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <input
                   type="number"
+                  required
                   step="0.1"
-                  min="0.1"
-                  placeholder="Length"
+                  min="1"
+                  max="500"
+                  placeholder={t('studio.recommendations.length')}
                   value={dimLength}
                   onChange={(e) => setDimLength(e.target.value)}
                   className="bg-[#F5F4F2] border border-[#C7C5C0] px-2.5 py-2 text-xs"
                 />
                 <input
                   type="number"
+                  required
                   step="0.1"
-                  min="0.1"
-                  placeholder="Width"
+                  min="1"
+                  max="500"
+                  placeholder={t('studio.recommendations.width')}
                   value={dimWidth}
                   onChange={(e) => setDimWidth(e.target.value)}
                   className="bg-[#F5F4F2] border border-[#C7C5C0] px-2.5 py-2 text-xs"
@@ -996,18 +1294,53 @@ export default function StudioPage({ onStepChange }) {
                 <input
                   type="number"
                   step="0.1"
-                  min="0.1"
-                  placeholder="Height"
+                  min="1"
+                  max="100"
+                  placeholder={t('studio.recommendations.height')}
                   value={dimHeight}
                   onChange={(e) => setDimHeight(e.target.value)}
                   className="bg-[#F5F4F2] border border-[#C7C5C0] px-2.5 py-2 text-xs"
                 />
               </div>
+              <p className="text-[10px] text-[#706F6C] mt-1">{t('studio.recommendations.manualHint')}</p>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2 text-xs text-[#343434] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeWardrobeOrStorage}
+                  onChange={(e) => setIncludeWardrobeOrStorage(e.target.checked)}
+                  className="accent-[#343434]"
+                />
+                <span>{t('studio.recommendations.includeWardrobe')}</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#343434] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeFlooringReplacement}
+                  onChange={(e) => setIncludeFlooringReplacement(e.target.checked)}
+                  className="accent-[#343434]"
+                />
+                <span>{t('studio.recommendations.includeFlooring')}</span>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-[#343434] cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={useRemainingBudget}
+                  onChange={(e) => setUseRemainingBudget(e.target.checked)}
+                  className="accent-[#343434] mt-0.5"
+                />
+                <span>
+                  {t('studio.recommendations.useRemaining')}{' '}
+                  <span className="text-[#706F6C]">{t('studio.recommendations.useRemainingHint')}</span>
+                </span>
+              </label>
             </div>
 
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1.5">
-                Preferred Colours (comma-separated)
+                {t('studio.recommendations.preferredColours')}
               </label>
               <input
                 type="text"
@@ -1031,7 +1364,7 @@ export default function StudioPage({ onStepChange }) {
                           : 'bg-[#F5F4F2] text-[#5B5A57] border-[#C7C5C0]'
                       }`}
                     >
-                      {c}
+                      {translateColour(c)}
                     </button>
                   );
                 })}
@@ -1040,7 +1373,7 @@ export default function StudioPage({ onStepChange }) {
 
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1.5">
-                Furniture Preferences (comma-separated)
+                {t('studio.recommendations.furniturePrefs')}
               </label>
               <input
                 type="text"
@@ -1052,57 +1385,75 @@ export default function StudioPage({ onStepChange }) {
 
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1.5">
-                Additional Instructions
+                {t('studio.recommendations.additionalInstructions')}
               </label>
               <textarea
                 rows={2}
                 maxLength={1000}
                 value={additionalInstructions}
                 onChange={(e) => setAdditionalInstructions(e.target.value)}
-                placeholder="Pet-friendly fabrics, maximize natural light, warm reading nook..."
+                placeholder={t('studio.recommendations.additionalPlaceholder')}
                 className="w-full bg-[#F5F4F2] border border-[#C7C5C0] p-2.5 text-sm"
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={recommending}
-              className="w-full bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.12em] py-3.5 px-5 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Palette className="w-3.5 h-3.5" />
-              <span>
-                {recommending ? 'crafting recommendations...' : 'generate ai recommendations'}
-              </span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="submit"
+                disabled={recommending}
+                className="w-full bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.1em] py-3.5 px-4 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Palette className="w-3.5 h-3.5" />
+                <span>
+                  {recommending
+                    ? t('studio.recommendations.craftingPlan')
+                    : t('studio.recommendations.generatePlan')}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={estimatingBudget}
+                onClick={async () => {
+                  await handleEstimateBudget();
+                  switchStep('budget');
+                }}
+                className="w-full border border-[#343434] text-[#343434] hover:bg-[#343434] hover:text-white text-xs uppercase tracking-[0.1em] py-3.5 px-4 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>
+                  {estimatingBudget
+                    ? t('common.calculating')
+                    : t('studio.recommendations.estimateBudget')}
+                </span>
+              </button>
+            </div>
           </form>
 
-          {/* Recommendations Output */}
           <div className="lg:col-span-7 space-y-5">
             {!recommendationsResult ? (
               <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-12 text-center space-y-3">
                 <Palette className="w-7 h-7 mx-auto text-[#706F6C]" strokeWidth={1.5} />
                 <h2 className="font-display text-xl font-bold text-[#242423]">
-                  Structured Groq LLM Design Plan
+                  {t('studio.recommendations.emptyTitle')}
                 </h2>
                 <p className="text-sm text-[#5B5A57] max-w-md mx-auto">
-                  Specify your room type, dimensions, style, colors, and budget to receive paint
-                  hex codes, furniture picks, lighting, curtains, flooring, and layout guidance.
+                  {t('studio.recommendations.emptyDesc')}
                 </p>
               </div>
             ) : (
               <div className="space-y-5">
-                {/* Concept Summary */}
                 <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <span className="text-[11px] uppercase tracking-widest text-[#706F6C]">
-                      {recommendationsResult.design_style} · {recommendationsResult.room_type}
+                      {translateStyle(recommendationsResult.design_style)} ·{' '}
+                      {translateRoom(recommendationsResult.room_type)}
                     </span>
                     <button
                       type="button"
                       onClick={() => switchStep('redesign')}
                       className="text-xs font-semibold text-[#242423] border-b border-[#242423] cursor-pointer"
                     >
-                      render room with this plan →
+                      {t('studio.recommendations.renderWithPlan')}
                     </button>
                   </div>
                   <p className="text-sm leading-relaxed text-[#2F2F2E]">
@@ -1110,11 +1461,10 @@ export default function StudioPage({ onStepChange }) {
                   </p>
                 </div>
 
-                {/* Wall Colour Swatches */}
                 {recommendationsResult.recommendations.wall_colours?.length > 0 && (
                   <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#242423] mb-4">
-                      Wall Colours &amp; Finishes
+                      {t('studio.recommendations.wallColours')}
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {recommendationsResult.recommendations.wall_colours.map((wc, idx) => (
@@ -1148,20 +1498,19 @@ export default function StudioPage({ onStepChange }) {
                   </div>
                 )}
 
-                {/* Category Items */}
                 {[
-                  { key: 'furniture', title: 'Furniture' },
-                  { key: 'lighting', title: 'Lighting' },
-                  { key: 'curtains', title: 'Curtains & Textiles' },
-                  { key: 'flooring', title: 'Flooring & Rugs' },
-                  { key: 'decorations', title: 'Decorations' },
-                ].map(({ key, title }) => {
+                  { key: 'furniture', titleKey: 'studio.recommendations.furniture' },
+                  { key: 'lighting', titleKey: 'studio.recommendations.lighting' },
+                  { key: 'curtains', titleKey: 'studio.recommendations.curtains' },
+                  { key: 'flooring', titleKey: 'studio.recommendations.flooring' },
+                  { key: 'decorations', titleKey: 'studio.recommendations.decorations' },
+                ].map(({ key, titleKey }) => {
                   const list = recommendationsResult.recommendations[key] || [];
                   if (list.length === 0) return null;
                   return (
                     <div key={key} className="bg-[#EAE9E6] border border-[#C7C5C0] p-6">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#242423] mb-3">
-                        {title}
+                        {t(titleKey)}
                       </h3>
                       <div className="space-y-3">
                         {list.map((entry, idx) => (
@@ -1188,12 +1537,11 @@ export default function StudioPage({ onStepChange }) {
                   );
                 })}
 
-                {/* Placement, Space Utilization & Budget */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {recommendationsResult.recommendations.furniture_placement?.length > 0 && (
                     <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-5">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#242423] mb-2">
-                        Furniture Placement
+                        {t('studio.recommendations.furniturePlacement')}
                       </h3>
                       <ul className="list-disc pl-4 space-y-1 text-xs text-[#4E4D4A]">
                         {recommendationsResult.recommendations.furniture_placement.map((p, i) => (
@@ -1205,7 +1553,7 @@ export default function StudioPage({ onStepChange }) {
                   {recommendationsResult.recommendations.space_utilization?.length > 0 && (
                     <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-5">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#242423] mb-2">
-                        Space Utilization
+                        {t('studio.recommendations.spaceUtilization')}
                       </h3>
                       <ul className="list-disc pl-4 space-y-1 text-xs text-[#4E4D4A]">
                         {recommendationsResult.recommendations.space_utilization.map((s, i) => (
@@ -1219,11 +1567,34 @@ export default function StudioPage({ onStepChange }) {
                 {recommendationsResult.recommendations.budget_breakdown_notes && (
                   <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-5 text-xs">
                     <h3 className="font-bold uppercase tracking-wider text-[#242423] mb-1.5">
-                      Budget Breakdown Notes
+                      {t('studio.recommendations.budgetNotes')}
                     </h3>
                     <p className="text-[#4E4D4A] leading-relaxed">
                       {recommendationsResult.recommendations.budget_breakdown_notes}
                     </p>
+                  </div>
+                )}
+
+                {budgetEvaluation && (
+                  <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span>
+                      {t('studio.recommendations.estimatedCostSummary')}:{' '}
+                      <strong className="font-mono">
+                        {formatINR(budgetEvaluation.total_estimated_cost_inr)}
+                      </strong>{' '}
+                      {t('studio.recommendations.vsBudget')}{' '}
+                      <strong className="font-mono">
+                        {formatINR(budgetEvaluation.user_budget_inr)}
+                      </strong>{' '}
+                      ({translateBudgetStatus(budgetEvaluation.budget_validation_status)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => switchStep('budget')}
+                      className="font-semibold text-[#242423] border-b border-[#242423] cursor-pointer"
+                    >
+                      {t('studio.recommendations.openBreakdown')}
+                    </button>
                   </div>
                 )}
               </div>
@@ -1232,7 +1603,204 @@ export default function StudioPage({ onStepChange }) {
         </div>
       )}
 
-      {/* STEP 4: CLIP + FAISS SIMILARITY */}
+      {/* STEP 4: ITEM-WISE INR BUDGET ESTIMATION */}
+      {activeStep === 'budget' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <form
+            onSubmit={handleEstimateBudget}
+            className="lg:col-span-4 bg-[#EAE9E6] border border-[#C7C5C0] p-6 space-y-4 self-start"
+          >
+            <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">
+              {t('studio.budgetTab.eyebrow')}
+            </p>
+            <p className="text-xs text-[#5B5A57] leading-relaxed">{t('studio.budgetTab.desc')}</p>
+
+            <div>
+              <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
+                {t('studio.budgetTab.roomType')}
+              </label>
+              <input
+                type="text"
+                required
+                value={roomType}
+                onChange={(e) => setRoomType(e.target.value)}
+                className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] uppercase tracking-wider text-[#5B5A57]">
+                  {t('studio.budgetTab.manualDimensions')}
+                </label>
+                <select
+                  value={dimUnit}
+                  onChange={(e) => setDimUnit(e.target.value)}
+                  className="bg-[#F5F4F2] border border-[#C7C5C0] text-xs px-2 py-0.5"
+                >
+                  <option value="ft">{t('studio.recommendations.feet')}</option>
+                  <option value="m">{t('studio.recommendations.metres')}</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  required
+                  step="0.1"
+                  min="1"
+                  placeholder="L"
+                  value={dimLength}
+                  onChange={(e) => setDimLength(e.target.value)}
+                  className="bg-[#F5F4F2] border border-[#C7C5C0] px-2.5 py-2 text-xs"
+                />
+                <input
+                  type="number"
+                  required
+                  step="0.1"
+                  min="1"
+                  placeholder="W"
+                  value={dimWidth}
+                  onChange={(e) => setDimWidth(e.target.value)}
+                  className="bg-[#F5F4F2] border border-[#C7C5C0] px-2.5 py-2 text-xs"
+                />
+                <input
+                  type="number"
+                  step="0.1"
+                  min="1"
+                  placeholder="H"
+                  value={dimHeight}
+                  onChange={(e) => setDimHeight(e.target.value)}
+                  className="bg-[#F5F4F2] border border-[#C7C5C0] px-2.5 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
+                {t('studio.budgetTab.projectCity')}
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                placeholder={t('studio.budgetTab.projectCityPlaceholder')}
+                value={locationCity}
+                onChange={(e) => setLocationCity(e.target.value)}
+                className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
+                {t('studio.budgetTab.renovationBudget')}
+              </label>
+              <input
+                type="number"
+                required
+                min={1000}
+                max={50000000}
+                step={500}
+                value={budgetInr}
+                onChange={(e) => setBudgetInr(e.target.value)}
+                className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm font-mono"
+              />
+              {Number(budgetInr) > 0 && (
+                <p className="text-[11px] text-[#5B5A57] mt-1 font-medium">{formatINR(budgetInr)}</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-xs text-[#343434] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeWardrobeOrStorage}
+                  onChange={(e) => setIncludeWardrobeOrStorage(e.target.checked)}
+                  className="accent-[#343434]"
+                />
+                <span>{t('studio.budgetTab.includeWardrobe')}</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#343434] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeFlooringReplacement}
+                  onChange={(e) => setIncludeFlooringReplacement(e.target.checked)}
+                  className="accent-[#343434]"
+                />
+                <span>{t('studio.budgetTab.includeFlooring')}</span>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-[#343434] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useRemainingBudget}
+                  onChange={(e) => setUseRemainingBudget(e.target.checked)}
+                  className="accent-[#343434] mt-0.5"
+                />
+                <span>
+                  {t('studio.budgetTab.useRemaining', {
+                    budget: Number(budgetInr) > 0 ? formatINR(budgetInr) : t('studio.budgetTab.budgetWord'),
+                  })}
+                </span>
+              </label>
+            </div>
+            <p className="text-[11px] text-[#5B5A57] bg-[#E1E0DD]/70 border border-[#C7C5C0] px-3 py-2">
+              {t('studio.budgetTab.autoResearchNote', {
+                city: locationCity.trim() || t('studio.budgetTab.yourCity'),
+              })}
+            </p>
+
+            <button
+              type="submit"
+              disabled={estimatingBudget}
+              className="w-full bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.12em] py-3.5 px-5 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>
+                {estimatingBudget
+                  ? t('studio.budgetTab.calculatingBtn')
+                  : t('studio.budgetTab.calculateBtn')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchStep('redesign')}
+              className="w-full bg-[#343434] hover:bg-[#222221] text-white text-xs uppercase tracking-[0.1em] py-2.5 px-4 transition-colors cursor-pointer"
+            >
+              {t('studio.budgetTab.nextRedesign')}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchStep('similar')}
+              className="w-full border border-[#343434] text-[#343434] hover:bg-[#343434] hover:text-white text-xs uppercase tracking-[0.1em] py-2.5 px-4 transition-colors cursor-pointer"
+            >
+              {t('studio.budgetTab.optionalRefs')}
+            </button>
+          </form>
+
+          <div className="lg:col-span-8">
+            {budgetEvaluation ? (
+              <BudgetBreakdownPanel
+                evaluation={budgetEvaluation}
+                isStale={isBudgetEvalStale}
+                updating={estimatingBudget}
+                onToggleRemainingBudget={(enable) => handleEstimateBudget(null, enable)}
+                onRetryVerification={() => handleEstimateBudget(null, undefined, true)}
+              />
+            ) : (
+              <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-12 text-center space-y-3">
+                <Calculator className="w-7 h-7 mx-auto text-[#706F6C]" strokeWidth={1.5} />
+                <h2 className="font-display text-xl font-bold text-[#242423]">
+                  {t('studio.budgetTab.emptyTitle')}
+                </h2>
+                <p className="text-sm text-[#5B5A57] max-w-md mx-auto">
+                  {t('studio.budgetTab.emptyDesc')}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* STEP 5: CLIP + FAISS SIMILARITY */}
       {activeStep === 'similar' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <form
@@ -1240,22 +1808,22 @@ export default function StudioPage({ onStepChange }) {
             className="lg:col-span-4 bg-[#EAE9E6] border border-[#C7C5C0] p-6 space-y-4 self-start"
           >
             <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">
-              clip + faiss matching
+              {t('studio.similar.eyebrow')}
             </p>
             {selectedImage ? (
               <img
                 src={selectedImageUrl}
-                alt="Query room"
+                alt={t('studio.upload.activeCanvas')}
                 className="w-full h-40 object-cover border border-[#C7C5C0]"
               />
             ) : (
-              <p className="text-xs text-[#6E6D6A]">Upload or select a room image in Step 01 first.</p>
+              <p className="text-xs text-[#6E6D6A]">{t('studio.similar.noImage')}</p>
             )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
-                  Top K (1–20)
+                  {t('studio.similar.topK')}
                 </label>
                 <input
                   type="number"
@@ -1268,7 +1836,7 @@ export default function StudioPage({ onStepChange }) {
               </div>
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
-                  Room Filter
+                  {t('studio.similar.roomFilter')}
                 </label>
                 <input
                   type="text"
@@ -1282,15 +1850,73 @@ export default function StudioPage({ onStepChange }) {
 
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
-                Style Filter
+                {t('studio.similar.quickRoomFilter')}
               </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                <button
+                  type="button"
+                  onClick={() => setSimRoomFilter('')}
+                  className={`text-[10px] uppercase px-2 py-0.5 border cursor-pointer ${
+                    !simRoomFilter ? 'bg-[#343434] text-white border-[#343434]' : 'bg-[#F5F4F2] border-[#C7C5C0]'
+                  }`}
+                >
+                  {t('common.all')}
+                </button>
+                {QUICK_ROOMS.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setSimRoomFilter(r)}
+                    className={`text-[10px] uppercase px-2 py-0.5 border cursor-pointer ${
+                      simRoomFilter.toLowerCase() === r
+                        ? 'bg-[#343434] text-white border-[#343434]'
+                        : 'bg-[#F5F4F2] border-[#C7C5C0]'
+                    }`}
+                  >
+                    {translateRoom(r)}
+                  </button>
+                ))}
+              </div>
+              <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
+                {t('studio.similar.styleFilter')}
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                <button
+                  type="button"
+                  onClick={() => setSimStyleFilter('')}
+                  className={`text-[10px] uppercase px-2 py-0.5 border cursor-pointer ${
+                    !simStyleFilter ? 'bg-[#343434] text-white border-[#343434]' : 'bg-[#F5F4F2] border-[#C7C5C0]'
+                  }`}
+                >
+                  {t('common.all')}
+                </button>
+                {QUICK_STYLES.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setSimStyleFilter(st)}
+                    className={`text-[10px] uppercase px-2 py-0.5 border cursor-pointer ${
+                      simStyleFilter.toLowerCase() === st.toLowerCase()
+                        ? 'bg-[#343434] text-white border-[#343434]'
+                        : 'bg-[#F5F4F2] border-[#C7C5C0] hover:border-[#343434]'
+                    }`}
+                  >
+                    {translateStyle(st)}
+                  </button>
+                ))}
+              </div>
               <input
                 type="text"
-                placeholder="Scandinavian"
+                placeholder={t('studio.similar.customStylePlaceholder')}
                 value={simStyleFilter}
                 onChange={(e) => setSimStyleFilter(e.target.value)}
                 className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm"
               />
+              {simStyleFilter && (
+                <p className="text-[10px] text-[#706F6C] mt-1">
+                  {t('studio.similar.styleFilterNote', { style: simStyleFilter })}
+                </p>
+              )}
             </div>
 
             <button
@@ -1298,7 +1924,7 @@ export default function StudioPage({ onStepChange }) {
               disabled={searchingSim || !selectedImage}
               className="w-full bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.12em] py-3 px-4 cursor-pointer"
             >
-              {searchingSim ? 'searching index...' : 'search similar references'}
+              {searchingSim ? t('studio.similar.searching') : t('studio.similar.searchBtn')}
             </button>
 
             <button
@@ -1308,7 +1934,7 @@ export default function StudioPage({ onStepChange }) {
               className="w-full border border-[#343434] text-[#343434] hover:bg-[#343434] hover:text-white text-xs uppercase tracking-[0.1em] py-2.5 px-4 flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${reindexingSim ? 'animate-spin' : ''}`} />
-              <span>{reindexingSim ? 'rebuilding...' : 'rebuild reference index'}</span>
+              <span>{reindexingSim ? t('studio.similar.rebuilding') : t('studio.similar.rebuildBtn')}</span>
             </button>
           </form>
 
@@ -1317,9 +1943,7 @@ export default function StudioPage({ onStepChange }) {
               <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-12 text-center space-y-2">
                 <Layers className="w-7 h-7 mx-auto text-[#706F6C]" strokeWidth={1.5} />
                 <p className="text-sm text-[#5B5A57]">
-                  {similarityMeta
-                    ? 'No matching references found. Try clearing filters or rebuilding the FAISS index.'
-                    : 'Run similarity search to retrieve cosine-ranked reference rooms.'}
+                  {similarityMeta ? t('studio.similar.emptyNoMatch') : t('studio.similar.emptyDefault')}
                 </p>
               </div>
             ) : (
@@ -1336,14 +1960,23 @@ export default function StudioPage({ onStepChange }) {
                         className="w-full h-full object-cover"
                       />
                       <span className="absolute top-3 right-3 bg-[#242423]/85 text-white text-[11px] px-2.5 py-1">
-                        {(item.similarity_score * 100).toFixed(1)}% match
+                        {t('studio.similar.matchSuffix', {
+                          score: (item.similarity_score * 100).toFixed(1),
+                        })}
                       </span>
                     </div>
                     <div className="p-4">
-                      <p className="text-[11px] uppercase tracking-wider text-[#706F6C]">
-                        {item.room_category || item.room_type || 'Reference'}
-                        {item.style ? ` · ${item.style}` : ''}
-                      </p>
+                      <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-[#706F6C]">
+                        <span>
+                          {item.room_category || item.room_type
+                            ? translateRoom(item.room_category || item.room_type)
+                            : t('studio.similar.reference')}
+                          {item.style ? ` · ${translateStyle(item.style)}` : ''}
+                        </span>
+                        {item.faiss_index_id !== null && item.faiss_index_id !== undefined && (
+                          <span className="font-mono text-[10px]">#{item.faiss_index_id}</span>
+                        )}
+                      </div>
                       <h3 className="font-display font-bold text-sm text-[#242423] mt-0.5">
                         {item.title}
                       </h3>
@@ -1356,7 +1989,7 @@ export default function StudioPage({ onStepChange }) {
         </div>
       )}
 
-      {/* STEP 5: IMAGE-TO-IMAGE REDESIGN */}
+      {/* STEP 6: IMAGE-TO-IMAGE REDESIGN */}
       {activeStep === 'redesign' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <form
@@ -1365,7 +1998,7 @@ export default function StudioPage({ onStepChange }) {
           >
             <div className="flex items-center justify-between">
               <p className="text-[11px] uppercase tracking-[0.12em] text-[#706F6C]">
-                cloudflare workers ai · flux.2
+                {t('studio.redesign.eyebrow')}
               </p>
               {genStatus && (
                 <span
@@ -1375,7 +2008,9 @@ export default function StudioPage({ onStepChange }) {
                       : 'bg-[#F6F1E4] border-[#C9B37D] text-[#5E4713]'
                   }`}
                 >
-                  {genStatus.configured ? 'provider ready' : 'env unconfigured'}
+                  {genStatus.configured
+                    ? t('studio.redesign.providerReady')
+                    : t('studio.redesign.envUnconfigured')}
                 </span>
               )}
             </div>
@@ -1389,7 +2024,7 @@ export default function StudioPage({ onStepChange }) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
-                  Room Type
+                  {t('studio.redesign.roomType')}
                 </label>
                 <input
                   type="text"
@@ -1401,24 +2036,95 @@ export default function StudioPage({ onStepChange }) {
               </div>
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
-                  Design Style
+                  {t('studio.redesign.budgetInr')}
                 </label>
                 <input
-                  type="text"
+                  type="number"
                   required
-                  value={designStyle}
-                  onChange={(e) => setDesignStyle(e.target.value)}
-                  className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm"
+                  min={1000}
+                  step={500}
+                  value={budgetInr}
+                  onChange={(e) => setBudgetInr(e.target.value)}
+                  className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm font-mono"
                 />
               </div>
+            </div>
+
+            <div className="bg-[#E1E0DD]/70 border border-[#C7C5C0] p-3 text-[11px] text-[#464543]">
+              <strong>{t('studio.redesign.exactRoomTitle')}</strong>{' '}
+              {t('studio.redesign.exactRoomDesc', {
+                budget:
+                  Number(budgetInr) > 0
+                    ? formatINR(budgetInr)
+                    : t('studio.redesign.yourBudgetWord'),
+              })}
+            </div>
+
+            <div>
+              <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
+                {t('studio.redesign.designStyleLabel')}
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {QUICK_STYLES.map((st) => {
+                  const isActive = designStyle.trim().toLowerCase() === st.toLowerCase();
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setDesignStyle(st)}
+                      className={`text-[10px] uppercase tracking-wider px-2 py-1 border transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#343434] text-white border-[#343434]'
+                          : 'bg-[#F5F4F2] text-[#464543] border-[#C7C5C0] hover:border-[#343434]'
+                      }`}
+                    >
+                      {translateStyle(st)}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="text"
+                required
+                value={designStyle}
+                onChange={(e) => setDesignStyle(e.target.value)}
+                className="w-full bg-[#F5F4F2] border border-[#C7C5C0] px-3 py-2 text-sm mb-2"
+              />
+              <p className="text-[10px] text-[#706F6C]">
+                {t('studio.redesign.lockedRoomType')}:{' '}
+                <strong className="uppercase">{translateRoom(roomType) || '—'}</strong> ·{' '}
+                {t('studio.redesign.dimensions')}: {dimLength || '—'}×{dimWidth || '—'}
+                {dimHeight ? `×${dimHeight}` : ''} {dimUnit} · {t('studio.redesign.budget')}:{' '}
+                {Number(budgetInr) > 0 ? formatINR(budgetInr) : '—'}
+              </p>
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] uppercase tracking-wider text-[#5B5A57]">
-                  Transformation Strength
+                  {t('studio.redesign.intensity')}
                 </label>
-                <span className="text-xs font-mono font-semibold text-[#242423]">{strength}</span>
+                <span className="text-xs font-mono font-semibold text-[#242423]">{strength.toFixed(2)}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 mb-2">
+                {REDESIGN_INTENSITY_PRESETS.map((preset) => {
+                  const active = Math.abs(strength - preset.value) < 0.06;
+                  return (
+                    <button
+                      key={preset.labelKey}
+                      type="button"
+                      onClick={() => setStrength(preset.value)}
+                      title={t(preset.hintKey)}
+                      className={`px-2 py-1.5 text-[10px] uppercase tracking-wider border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#343434] text-white border-[#343434]'
+                          : 'bg-[#F5F4F2] text-[#464543] border-[#C7C5C0] hover:border-[#343434]'
+                      }`}
+                    >
+                      {t(preset.labelKey)}
+                    </button>
+                  );
+                })}
               </div>
               <input
                 type="range"
@@ -1430,28 +2136,28 @@ export default function StudioPage({ onStepChange }) {
                 className="w-full accent-[#343434]"
               />
               <div className="flex justify-between text-[10px] text-[#706F6C]">
-                <span>0.10 · Preserve structure</span>
-                <span>0.95 · Heavy reimagining</span>
+                <span>{t('studio.redesign.subtleHint')}</span>
+                <span>{t('studio.redesign.fullHint')}</span>
               </div>
             </div>
 
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
-                Custom Prompt (Optional)
+                {t('studio.redesign.customPrompt')}
               </label>
               <textarea
                 rows={2}
                 maxLength={1000}
                 value={customPrompt}
                 onChange={(e) => setCustomPrompt(e.target.value)}
-                placeholder="Leave blank to auto-build prompt from style, colors & recommendations..."
+                placeholder={t('studio.redesign.customPromptPlaceholder')}
                 className="w-full bg-[#F5F4F2] border border-[#C7C5C0] p-2.5 text-sm"
               />
             </div>
 
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-1">
-                Negative Prompt
+                {t('studio.redesign.negativePrompt')}
               </label>
               <input
                 type="text"
@@ -1470,7 +2176,7 @@ export default function StudioPage({ onStepChange }) {
                   onChange={(e) => setIncludeRecsInPrompt(e.target.checked)}
                   className="accent-[#343434]"
                 />
-                <span>Include Step 03 AI recommendations in image prompt</span>
+                <span>{t('studio.redesign.includeRecs')}</span>
               </label>
             )}
 
@@ -1479,47 +2185,186 @@ export default function StudioPage({ onStepChange }) {
               disabled={generatingImg || !selectedImage}
               className="w-full bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.12em] py-3.5 px-5 flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Wand2 className="w-3.5 h-3.5" />
-              <span>{generatingImg ? 'generating redesign...' : 'generate redesigned room'}</span>
+              {generatingImg ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {generatingImg ? t('studio.redesign.generating') : t('studio.redesign.generateBtn')}
+              </span>
             </button>
           </form>
 
-          {/* Before / After Preview */}
           <div className="lg:col-span-7 space-y-4">
-            {generatedResult && selectedImage ? (
+            {generatingImg ? (
+              <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-16 text-center space-y-3">
+                <Loader2 className="w-8 h-8 mx-auto text-[#343434] animate-spin" />
+                <h2 className="font-display text-xl font-bold text-[#242423]">
+                  {t('studio.redesign.renderingTitle', { style: translateStyle(designStyle) })}
+                </h2>
+                <p className="text-xs text-[#5B5A57] max-w-md mx-auto">
+                  {t('studio.redesign.renderingDesc', {
+                    budget:
+                      Number(budgetInr) > 0
+                        ? formatINR(budgetInr)
+                        : t('studio.redesign.yourBudgetWord'),
+                  })}
+                </p>
+              </div>
+            ) : generatedResult && selectedImage ? (
               <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] uppercase tracking-widest text-[#706F6C]">
-                    interactive before / after · {generatedResult.provider}
-                  </span>
-                  <a
-                    href={resolveMediaUrl(
-                      generatedResult.generated_image_url || generatedResult.relative_path
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] uppercase tracking-widest text-[#706F6C]">
+                      {generatedResult.provider} · flux.2
+                    </span>
+                    {generatedResult.budget_tier && (
+                      <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 bg-[#343434] text-white">
+                        {t('studio.redesign.tierSuffix', {
+                          tier: translateBudgetTier(generatedResult.budget_tier),
+                        })}
+                      </span>
                     )}
-                    download={generatedResult.generated_filename}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#242423] border-b border-[#242423]"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>open full render</span>
-                  </a>
+                    {generatedResult.budget_inr && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 bg-[#E1E0DD] border border-[#C7C5C0] text-[#242423]">
+                        {formatINR(generatedResult.budget_inr)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="inline-flex border border-[#C7C5C0] bg-[#F5F4F2]">
+                      <button
+                        type="button"
+                        onClick={() => setCompareMode('side-by-side')}
+                        className={`px-2.5 py-1 text-[10px] uppercase tracking-wider inline-flex items-center gap-1 cursor-pointer ${
+                          compareMode === 'side-by-side' ? 'bg-[#343434] text-white' : 'text-[#464543]'
+                        }`}
+                      >
+                        <Columns2 className="w-3 h-3" />
+                        <span>{t('studio.redesign.sideBySide')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCompareMode('slider')}
+                        className={`px-2.5 py-1 text-[10px] uppercase tracking-wider inline-flex items-center gap-1 cursor-pointer ${
+                          compareMode === 'slider' ? 'bg-[#343434] text-white' : 'text-[#464543]'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        <span>{t('studio.redesign.slider')}</span>
+                      </button>
+                    </div>
+                    <a
+                      href={resolveMediaUrl(
+                        generatedResult.generated_image_url || generatedResult.relative_path
+                      )}
+                      download={generatedResult.generated_filename}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[#242423] border-b border-[#242423]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{t('common.open')}</span>
+                    </a>
+                  </div>
                 </div>
 
-                <BeforeAfterSlider
-                  beforeUrl={selectedImageUrl}
-                  afterUrl={resolveMediaUrl(
-                    generatedResult.generated_image_url || generatedResult.relative_path
-                  )}
-                  className="h-[420px] w-full"
-                />
+                {compareMode === 'side-by-side' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="border border-[#C7C5C0] bg-[#D8D6D1]">
+                      <p className="text-[10px] uppercase tracking-wider px-2.5 py-1.5 bg-[#E1E0DD] border-b border-[#C7C5C0] text-[#464543]">
+                        {t('studio.redesign.originalRoom')}
+                      </p>
+                      <img
+                        src={selectedImageUrl}
+                        alt={t('studio.redesign.originalRoom')}
+                        className="w-full h-[320px] object-cover"
+                      />
+                    </div>
+                    <div className="border border-[#C7C5C0] bg-[#D8D6D1]">
+                      <p className="text-[10px] uppercase tracking-wider px-2.5 py-1.5 bg-[#343434] border-b border-[#343434] text-white">
+                        {t('studio.redesign.redesignedRoom')}
+                      </p>
+                      <img
+                        src={resolveMediaUrl(
+                          generatedResult.generated_image_url || generatedResult.relative_path
+                        )}
+                        alt={t('studio.redesign.redesignedRoom')}
+                        className="w-full h-[320px] object-cover"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <BeforeAfterSlider
+                    beforeUrl={selectedImageUrl}
+                    afterUrl={resolveMediaUrl(
+                      generatedResult.generated_image_url || generatedResult.relative_path
+                    )}
+                    className="h-[420px] w-full"
+                  />
+                )}
+
+                {generatedResult.cost_disclaimer && (
+                  <div className="bg-[#F6F1E4] border border-[#C9B37D] p-3 text-[11px] text-[#5E4713]">
+                    <strong>{t('studio.redesign.costDisclaimer')}</strong> {generatedResult.cost_disclaimer}
+                  </div>
+                )}
 
                 {generatedResult.prompt_used && (
                   <div className="bg-[#F5F4F2] border border-[#D4D2CD] p-3 text-xs text-[#5B5A57]">
                     <span className="font-semibold uppercase tracking-wider text-[10px] text-[#706F6C] block mb-1">
-                      Prompt Sent
+                      {t('studio.redesign.promptSent')}
                     </span>
                     {generatedResult.prompt_used}
+                  </div>
+                )}
+
+                {generatedVariations.length > 0 && (
+                  <div className="pt-2 border-t border-[#C7C5C0] space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[10px] uppercase tracking-widest text-[#706F6C]">
+                        {t('studio.redesign.variationsTitle', { count: generatedVariations.length })}
+                      </span>
+                      <span className="text-[10px] text-[#706F6C]">
+                        {t('studio.redesign.variationsHint')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {generatedVariations.map((variant, idx) => {
+                        const isSelected =
+                          generatedResult.generated_filename === variant.generated_filename;
+                        return (
+                          <button
+                            key={`${variant.generated_filename}-${idx}`}
+                            type="button"
+                            onClick={() => setGeneratedResult(variant)}
+                            className={`text-left border overflow-hidden transition-all cursor-pointer ${
+                              isSelected
+                                ? 'border-[#343434] ring-1 ring-[#343434] bg-white'
+                                : 'border-[#C7C5C0] bg-[#F5F4F2] hover:border-[#343434]'
+                            }`}
+                          >
+                            <img
+                              src={resolveMediaUrl(variant.generated_image_url || variant.relative_path)}
+                              alt={variant._style || t('studio.redesign.redesignedRoom')}
+                              className="w-full h-20 object-cover"
+                            />
+                            <div className="px-2 py-1.5">
+                              <p className="text-[10px] font-semibold text-[#242423] truncate">
+                                {translateStyle(variant._style || designStyle)}
+                              </p>
+                              <p className="text-[9px] text-[#706F6C] truncate">
+                                {variant.budget_tier
+                                  ? translateBudgetTier(variant.budget_tier)
+                                  : t('studio.redesign.savedLabel')}
+                                {variant._createdAt ? ` · ${variant._createdAt}` : ''}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1527,33 +2372,31 @@ export default function StudioPage({ onStepChange }) {
               <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-10 text-center space-y-3">
                 <Wand2 className="w-7 h-7 mx-auto text-[#706F6C]" strokeWidth={1.5} />
                 <h2 className="font-display text-xl font-bold text-[#242423]">
-                  Image-to-Image Room Redesign
+                  {t('studio.redesign.emptyTitle')}
                 </h2>
                 <p className="text-sm text-[#5B5A57] max-w-md mx-auto">
-                  Generates a redesigned version of your uploaded room photograph and presents an
-                  interactive before/after comparison slider.
+                  {t('studio.redesign.emptyDesc')}
                 </p>
                 {selectedImage && (
                   <img
                     src={selectedImageUrl}
-                    alt="Current source room"
+                    alt={t('studio.redesign.originalRoom')}
                     className="max-h-64 mx-auto border border-[#C7C5C0] mt-4 object-cover"
                   />
                 )}
               </div>
             )}
 
-            {/* Project Notes Box */}
             <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-5">
               <label className="block text-[11px] uppercase tracking-wider text-[#5B5A57] mb-2">
-                Project Notes (Saved with Design)
+                {t('studio.redesign.projectNotes')}
               </label>
               <textarea
                 rows={2}
                 maxLength={2000}
                 value={projectNotes}
                 onChange={(e) => setProjectNotes(e.target.value)}
-                placeholder="Client feedback, material samples to order, contractor reminders..."
+                placeholder={t('studio.redesign.projectNotesPlaceholder')}
                 className="w-full bg-[#F5F4F2] border border-[#C7C5C0] p-2.5 text-sm"
               />
             </div>

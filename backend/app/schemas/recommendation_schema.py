@@ -25,6 +25,12 @@ class RecommendationRequest(BaseModel):
         description="Manually entered room dimensions (never auto-estimated from images).",
     )
     design_style: str = Field(..., min_length=2, max_length=80)
+    location_city: Optional[str] = Field(
+        default=None,
+        min_length=2,
+        max_length=80,
+        description="Optional project city in India (used for grounded pricing records).",
+    )
     preferred_colours: List[str] = Field(default_factory=list, max_length=15)
     furniture_preferences: List[str] = Field(default_factory=list, max_length=20)
     budget_inr: Optional[float] = Field(
@@ -46,6 +52,10 @@ class RecommendationRequest(BaseModel):
     include_wardrobe_or_storage: bool = Field(
         default=True,
         description="Whether wardrobe/storage furniture should be included in cost estimation.",
+    )
+    use_remaining_budget: bool = Field(
+        default=False,
+        description="When true, reinvest remaining budget into customer-aligned upgrades without exceeding budget_inr.",
     )
     additional_instructions: Optional[str] = Field(default=None, max_length=1000)
 
