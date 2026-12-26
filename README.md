@@ -27,7 +27,7 @@
 ## Tech Stack
 
 - **Frontend (`frontend/`):** React.js, Vite, JavaScript, React Router, Tailwind CSS, Lucide React (deployed on **Vercel**)
-- **Backend (`backend/`):** Python, FastAPI, MongoDB Atlas (`PyMongo`), JWT, bcrypt, Report-free REST API (deployed on **Render**)
+- **Backend (`backend/`):** Python, FastAPI, MongoDB Atlas (`PyMongo`), JWT, bcrypt, REST API (deployed on **Render**)
 - **AI / ML:** Groq Vision API, Groq LLM API, Hugging Face CLIP, FAISS, Cloudflare Workers AI (`@cf/black-forest-labs/flux-2-klein-4b`), optional Gemini + Crawl4AI price research
 
 ## Documentation
