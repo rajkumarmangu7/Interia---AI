@@ -193,7 +193,43 @@ def delete_stored_upload_file(relative_path: str) -> bool:
     return False
 
 
-def image_file_to_data_url(path: Path, mime_type: str = "image/jpeg") -> str:
-    """Encode an image file as a base64 data URL for multimodal APIs."""
-    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:{mime_type};base64,{encoded}"
+def image_file_to_data_url(
+    path: Path,
+    mime_type: str = "image/jpeg",
+    max_dimension: int | None = None,
+    quality: int = 82,
+) -> str:
+    """Encode an image file as a base64 data URL for multimodal APIs.
+
+    When ``max_dimension`` is set, large images are resized with aspect ratio
+    preserved and re-encoded as JPEG to cut Vision payload size and token load.
+    """
+    raw_bytes = path.read_bytes()
+    out_mime = mime_type
+    out_bytes = raw_bytes
+    if max_dimension and max_dimension > 0:
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                needs_resize = max(img.size) > max_dimension
+                is_large = len(raw_bytes) > 400 * 1024
+                if needs_resize or is_large:
+                    if img.mode in ("RGBA", "LA", "P"):
+                        rgb = Image.new("RGB", img.size, (255, 255, 255))
+                        alpha = img.convert("RGBA").split()[-1]
+                        rgb.paste(img.convert("RGBA"), mask=alpha)
+                        img = rgb
+                    elif img.mode != "RGB":
+                        img = img.convert("RGB")
+                    if needs_resize:
+                        img.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    img.save(buf, format="JPEG", quality=quality, optimize=True)
+                    encoded_bytes = buf.getvalue()
+                    if needs_resize or len(encoded_bytes) < len(raw_bytes):
+                        out_bytes = encoded_bytes
+                        out_mime = "image/jpeg"
+        except Exception:
+            # Fall back to original image bytes if Pillow cannot process the input.
+            pass
+    encoded = base64.b64encode(out_bytes).decode("ascii")
+    return f"data:{out_mime};base64,{encoded}"

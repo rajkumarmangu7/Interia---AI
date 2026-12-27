@@ -35,7 +35,7 @@ This guide deploys:
 |---|---|
 | `MONGODB_URI` | Your MongoDB Atlas connection string |
 | `GROQ_API_KEY` | Your Groq API key |
-| `GEMINI_API_KEY` | Your Gemini API key *(optional)* |
+| `GEMINI_API_KEY` | Your Gemini API key *(strongly recommended — automatic fallback when Groq Vision hits 429 rate limits)* |
 | `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare Account ID |
 | `CLOUDFLARE_API_TOKEN` | Your Cloudflare Workers AI API token |
 | `CORS_ORIGINS` | Your Vercel URL once created, e.g. `https://interia-ai.vercel.app` *(comma-separated, no trailing slash)* |

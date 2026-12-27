@@ -7,6 +7,7 @@ from app.database.mongodb import get_database, get_uploads_collection
 from app.schemas.analysis_schema import (
     RoomAnalysisRequest,
     RoomAnalysisResponse,
+    RoomAnalysisResult,
     evaluate_architectural_completeness,
 )
 from app.schemas.auth_schema import UserResponse
@@ -31,12 +32,36 @@ def analyze_room(
 ) -> RoomAnalysisResponse:
     """Run structured interior vision analysis on a user-owned uploaded room image."""
     image_doc = get_owned_uploaded_image(db, payload.image_id, current_user.id)
+    clean_context = (payload.additional_context or "").strip() or None
+
+    # Reuse saved Vision analysis when no refresh or new context is requested so
+    # repeat Step 02 clicks don't burn Groq Vision's 1,000 OTPM free-tier quota.
+    cached_raw = image_doc.get("room_analysis")
+    cached_context = (image_doc.get("room_analysis_context") or "").strip() or None
+    if (
+        not payload.force_refresh
+        and isinstance(cached_raw, dict)
+        and (clean_context is None or clean_context == cached_context)
+    ):
+        try:
+            cached_analysis = RoomAnalysisResult.model_validate(cached_raw)
+            return RoomAnalysisResponse(
+                image_id=payload.image_id,
+                image_url=build_media_url(image_doc["relative_path"]),
+                model=image_doc.get("room_analysis_model") or "cached",
+                analysis=cached_analysis,
+                architecture_check=evaluate_architectural_completeness(cached_analysis),
+                cache_hit=True,
+            )
+        except Exception:
+            pass
+
     image_path = resolve_stored_file(image_doc["relative_path"])
 
     analysis, model_name = groq_vision_service.analyze_room_image(
         image_path=image_path,
         mime_type=image_doc.get("mime_type", "image/jpeg"),
-        additional_context=payload.additional_context,
+        additional_context=clean_context,
     )
     # Persist detected room identity & structural analysis on the uploaded_images doc
     # so recommendations and image generation always know the actual room without re-calling Vision.
@@ -49,6 +74,8 @@ def analyze_room(
                     "room_type_confidence": analysis.room_type_confidence,
                     "needs_room_confirmation": analysis.needs_room_confirmation,
                     "room_analysis": analysis.model_dump(exclude_none=True),
+                    "room_analysis_model": model_name,
+                    "room_analysis_context": clean_context,
                 }
             },
         )
@@ -60,4 +87,5 @@ def analyze_room(
         model=model_name,
         analysis=analysis,
         architecture_check=evaluate_architectural_completeness(analysis),
+        cache_hit=False,
     )

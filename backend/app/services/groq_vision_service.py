@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -142,8 +143,46 @@ def _extract_provider_error_summary(exc: APIError) -> tuple[Optional[int], Optio
     return status_code, err_code, err_msg[:500]
 
 
+def _extract_retry_after_seconds(exc: APIError) -> Optional[float]:
+    """Read retry delay from HTTP Retry-After header or Groq error message text."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None) if response is not None else None
+    if headers:
+        raw_header = headers.get("retry-after") or headers.get("Retry-After")
+        if raw_header:
+            try:
+                val = float(str(raw_header).strip())
+                if val > 0:
+                    return val
+            except ValueError:
+                pass
+    _, _, err_msg = _extract_provider_error_summary(exc)
+    match = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*(ms|s|m)\b", err_msg, flags=re.IGNORECASE)
+    if match:
+        amount = float(match.group(1))
+        unit = match.group(2).lower()
+        if unit == "ms":
+            return amount / 1000.0
+        if unit == "m":
+            return amount * 60.0
+        return amount
+    return None
+
+
 class GroqVisionService:
     """Service wrapping Groq's multimodal vision endpoint."""
+
+    def __init__(self) -> None:
+        self._rate_limited_until: float = 0.0
+
+    def _cooldown_remaining_seconds(self) -> int:
+        remaining = self._rate_limited_until - time.monotonic()
+        return int(round(remaining)) if remaining > 0 else 0
+
+    def _record_rate_limit(self, retry_after: Optional[float]) -> int:
+        cooldown = min(max(retry_after if retry_after is not None else 30.0, 5.0), 120.0)
+        self._rate_limited_until = time.monotonic() + cooldown
+        return int(max(1, round(cooldown)))
 
     def _get_client(self) -> Groq:
         settings = get_settings()
@@ -163,12 +202,43 @@ class GroqVisionService:
         image_path: Path,
         mime_type: str = "image/jpeg",
         additional_context: Optional[str] = None,
+        allow_stage2: bool = True,
+        skip_on_rate_limit: bool = False,
     ) -> tuple[RoomAnalysisResult, str]:
         """Send an uploaded room image to Groq Vision and return validated structured analysis."""
         settings = get_settings()
-        client = self._get_client()
         model = settings.groq_vision_model
-        data_url = image_file_to_data_url(image_path, mime_type=mime_type)
+
+        cooldown_left = self._cooldown_remaining_seconds()
+        if cooldown_left > 0:
+            if settings.gemini_api_key:
+                logger.info(
+                    "Groq Vision in rate-limit cooldown (%ds left); using Gemini Vision fallback (%s).",
+                    cooldown_left,
+                    settings.gemini_model,
+                )
+                fallback = self._analyze_with_gemini_fallback(
+                    image_path=image_path,
+                    mime_type=mime_type,
+                    additional_context=additional_context,
+                )
+                if fallback is not None:
+                    return fallback
+            if skip_on_rate_limit:
+                raise ExternalServiceError(
+                    f"Groq Vision rate limit exceeded. Please retry in ~{cooldown_left}s.",
+                    status_code=429,
+                    error_code="GROQ_RATE_LIMITED",
+                    details={"retry_after_seconds": cooldown_left},
+                )
+
+        client = self._get_client()
+        data_url = image_file_to_data_url(
+            image_path,
+            mime_type=mime_type,
+            max_dimension=1024,
+            quality=82,
+        )
 
         user_text = "Analyze this interior room image and return the structured JSON report."
         if additional_context:
@@ -184,105 +254,120 @@ class GroqVisionService:
             stage1_max_tokens,
             image_path.name,
         )
-        try:
-            completion = client.chat.completions.create(
-                model=model,
-                temperature=0.2,
-                max_tokens=stage1_max_tokens,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": ROOM_ANALYSIS_SYSTEM_PROMPT},
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": user_text},
-                            {"type": "image_url", "image_url": {"url": data_url}},
-                        ],
-                    },
-                ],
-            )
-        except AuthenticationError as exc:
-            status_code, err_code, err_msg = _extract_provider_error_summary(exc)
-            logger.error(
-                "Groq Vision authentication failed (status=%s code=%s model=%s): %s",
-                status_code,
-                err_code,
-                model,
-                err_msg,
-            )
-            raise ExternalServiceError(
-                "Groq API authentication failed. Verify GROQ_API_KEY.",
-                error_code="GROQ_AUTH_FAILED",
-            ) from exc
-        except RateLimitError as exc:
-            status_code, err_code, err_msg = _extract_provider_error_summary(exc)
-            logger.warning(
-                "Groq Vision rate limit hit (status=%s code=%s model=%s): %s",
-                status_code,
-                err_code,
-                model,
-                err_msg,
-            )
-            if settings.gemini_api_key:
-                logger.info("Attempting approved-stack Gemini Vision fallback (%s)...", settings.gemini_model)
-                fallback = self._analyze_with_gemini_fallback(
-                    image_path=image_path,
-                    mime_type=mime_type,
-                    additional_context=additional_context,
+        completion = None
+        for attempt in range(2):
+            try:
+                completion = client.chat.completions.create(
+                    model=model,
+                    temperature=0.2,
+                    max_tokens=stage1_max_tokens,
+                    response_format={"type": "json_object"},
+                    messages=[
+                        {"role": "system", "content": ROOM_ANALYSIS_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": user_text},
+                                {"type": "image_url", "image_url": {"url": data_url}},
+                            ],
+                        },
+                    ],
                 )
-                if fallback is not None:
-                    return fallback
-            raise ExternalServiceError(
-                "Groq Vision rate limit exceeded. Please retry shortly.",
-                status_code=429,
-                error_code="GROQ_RATE_LIMITED",
-            ) from exc
-        except GroqNotFoundError as exc:
-            status_code, err_code, err_msg = _extract_provider_error_summary(exc)
-            logger.error(
-                "Groq Vision model not found or inaccessible (status=%s code=%s model=%s): %s",
-                status_code,
-                err_code,
-                model,
-                err_msg,
-            )
-            raise ExternalServiceError(
-                f"Configured Groq Vision model '{model}' was not found or is inaccessible.",
-                error_code="GROQ_MODEL_NOT_FOUND",
-            ) from exc
-        except GroqBadRequestError as exc:
-            status_code, err_code, err_msg = _extract_provider_error_summary(exc)
-            logger.error(
-                "Groq Vision bad request (status=%s code=%s model=%s): %s",
-                status_code,
-                err_code,
-                model,
-                err_msg,
-            )
-            raise ExternalServiceError(
-                "Groq Vision rejected the request. Check image format and model configuration.",
-                error_code="GROQ_BAD_REQUEST",
-            ) from exc
-        except (APITimeoutError, APIConnectionError) as exc:
-            logger.error("Groq Vision connectivity error (model=%s type=%s): %s", model, type(exc).__name__, exc)
-            raise ExternalServiceError(
-                "Unable to reach Groq Vision API. Please try again later.",
-                error_code="GROQ_CONNECTION_ERROR",
-            ) from exc
-        except APIError as exc:
-            status_code, err_code, err_msg = _extract_provider_error_summary(exc)
-            logger.error(
-                "Groq Vision API error (status=%s code=%s model=%s type=%s): %s",
-                status_code,
-                err_code,
-                model,
-                type(exc).__name__,
-                err_msg,
-            )
-            raise ExternalServiceError(
-                "Groq Vision service returned an error.",
-                error_code="GROQ_API_ERROR",
-            ) from exc
+                self._rate_limited_until = 0.0
+                break
+            except AuthenticationError as exc:
+                status_code, err_code, err_msg = _extract_provider_error_summary(exc)
+                logger.error(
+                    "Groq Vision authentication failed (status=%s code=%s model=%s): %s",
+                    status_code,
+                    err_code,
+                    model,
+                    err_msg,
+                )
+                raise ExternalServiceError(
+                    "Groq API authentication failed. Verify GROQ_API_KEY.",
+                    error_code="GROQ_AUTH_FAILED",
+                ) from exc
+            except RateLimitError as exc:
+                status_code, err_code, err_msg = _extract_provider_error_summary(exc)
+                retry_after = _extract_retry_after_seconds(exc)
+                if attempt == 0 and retry_after is not None and 0 < retry_after <= 5.0:
+                    logger.warning(
+                        "Groq Vision brief rate limit (retry_after=%.2fs); retrying once...",
+                        retry_after,
+                    )
+                    time.sleep(retry_after + 0.25)
+                    continue
+                wait_seconds = self._record_rate_limit(retry_after)
+                logger.warning(
+                    "Groq Vision rate limit hit (status=%s code=%s model=%s retry_after=%s): %s",
+                    status_code,
+                    err_code,
+                    model,
+                    retry_after,
+                    err_msg,
+                )
+                if settings.gemini_api_key:
+                    logger.info("Attempting approved-stack Gemini Vision fallback (%s)...", settings.gemini_model)
+                    fallback = self._analyze_with_gemini_fallback(
+                        image_path=image_path,
+                        mime_type=mime_type,
+                        additional_context=additional_context,
+                    )
+                    if fallback is not None:
+                        return fallback
+                raise ExternalServiceError(
+                    f"Groq Vision rate limit exceeded. Please retry in ~{wait_seconds}s.",
+                    status_code=429,
+                    error_code="GROQ_RATE_LIMITED",
+                    details={"retry_after_seconds": wait_seconds},
+                ) from exc
+            except GroqNotFoundError as exc:
+                status_code, err_code, err_msg = _extract_provider_error_summary(exc)
+                logger.error(
+                    "Groq Vision model not found or inaccessible (status=%s code=%s model=%s): %s",
+                    status_code,
+                    err_code,
+                    model,
+                    err_msg,
+                )
+                raise ExternalServiceError(
+                    f"Configured Groq Vision model '{model}' was not found or is inaccessible.",
+                    error_code="GROQ_MODEL_NOT_FOUND",
+                ) from exc
+            except GroqBadRequestError as exc:
+                status_code, err_code, err_msg = _extract_provider_error_summary(exc)
+                logger.error(
+                    "Groq Vision bad request (status=%s code=%s model=%s): %s",
+                    status_code,
+                    err_code,
+                    model,
+                    err_msg,
+                )
+                raise ExternalServiceError(
+                    "Groq Vision rejected the request. Check image format and model configuration.",
+                    error_code="GROQ_BAD_REQUEST",
+                ) from exc
+            except (APITimeoutError, APIConnectionError) as exc:
+                logger.error("Groq Vision connectivity error (model=%s type=%s): %s", model, type(exc).__name__, exc)
+                raise ExternalServiceError(
+                    "Unable to reach Groq Vision API. Please try again later.",
+                    error_code="GROQ_CONNECTION_ERROR",
+                ) from exc
+            except APIError as exc:
+                status_code, err_code, err_msg = _extract_provider_error_summary(exc)
+                logger.error(
+                    "Groq Vision API error (status=%s code=%s model=%s type=%s): %s",
+                    status_code,
+                    err_code,
+                    model,
+                    type(exc).__name__,
+                    err_msg,
+                )
+                raise ExternalServiceError(
+                    "Groq Vision service returned an error.",
+                    error_code="GROQ_API_ERROR",
+                ) from exc
 
         choice0 = completion.choices[0]
         finish_reason = getattr(choice0, "finish_reason", None)
@@ -332,7 +417,7 @@ class GroqVisionService:
             )
             or windows_need_audit
         )
-        if needs_stage2:
+        if allow_stage2 and needs_stage2:
             self._run_stage2_inventory_and_mirror_audit(
                 client=client,
                 model=model,
@@ -393,7 +478,8 @@ class GroqVisionService:
                 ],
             )
             s2_raw = _extract_json_object(s2.choices[0].message.content or "{}")
-        except RateLimitError:
+        except RateLimitError as exc:
+            self._record_rate_limit(_extract_retry_after_seconds(exc))
             logger.warning("Groq Vision Stage 2 deferred (OTPM rate limit); preserving Stage 1 result.")
             analysis.uncertainties.append("Stage 2 furniture/mirror audit deferred (Groq OTPM rate limit).")
             return

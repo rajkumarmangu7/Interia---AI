@@ -472,6 +472,8 @@ def check_furniture_preservation_with_vision(
             image_path=generated_image_path,
             mime_type=mime_type,
             additional_context="Inventory every visible furniture item separately for preservation verification.",
+            allow_stage2=False,
+            skip_on_rate_limit=True,
         )
         return compare_furniture_inventory(source_analysis, gen_analysis, allowed_removals)
     except Exception as exc:

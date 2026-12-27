@@ -55,6 +55,10 @@ class RoomAnalysisRequest(BaseModel):
         max_length=500,
         description="Optional context about the room photo to assist vision analysis.",
     )
+    force_refresh: bool = Field(
+        default=False,
+        description="When true, bypass cached room_analysis on the uploaded image and call Vision again.",
+    )
 
 
 class NormalizedBounds(BaseModel):
@@ -207,6 +211,7 @@ class RoomAnalysisResponse(BaseModel):
     model: str
     analysis: RoomAnalysisResult
     architecture_check: Optional[ArchitecturalCompleteness] = None
+    cache_hit: bool = False
 
 
 class PreservationZone(BaseModel):
