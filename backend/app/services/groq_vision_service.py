@@ -18,7 +18,16 @@ from groq import (
 from pydantic import ValidationError
 
 from app.config.settings import get_settings
-from app.schemas.analysis_schema import RoomAnalysisResult
+from app.schemas.analysis_schema import (
+    ROOM_CONFIRMATION_CONFIDENCE_THRESHOLD,
+    DetectedElement,
+    RoomAnalysisResult,
+    assign_stable_element_ids,
+    audit_ambiguous_windows,
+    classify_canonical_room_type,
+    compute_furniture_counts,
+    has_clear_exterior_evidence,
+)
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.file_handler import image_file_to_data_url
 from app.utils.logger import get_logger
@@ -26,29 +35,73 @@ from app.utils.tls import inject_system_truststore as _inject_system_truststore
 
 logger = get_logger(__name__)
 
-ROOM_ANALYSIS_SYSTEM_PROMPT = """You are an expert interior designer and architectural vision analyst.
-Analyze the room photo and return ONLY compact, valid JSON matching this schema.
+ROOM_ANALYSIS_SYSTEM_PROMPT = """You are an architectural and furniture-inventory vision analyst preparing a strict preservation blueprint for interior redesign.
+Return ONLY compact, valid JSON matching this EXACT key order. Complete ALL architectural fields FIRST, then list EVERY individual movable furniture piece separately.
 
-Honesty rules:
-- Report only visible elements.
-- If unclear/obscured, set confidence="uncertain" or "low" and list in "uncertainties".
-- Do NOT fabricate measurements, brands, or hidden items.
-- Keep descriptions concise (1 short phrase each) so JSON fits cleanly within token limits.
+Honesty & strict disambiguation rules:
+- Report ONLY visible elements. Never invent missing doors, windows, mirrors, exact measurements, or hidden items.
+- MIRROR vs WINDOW: Wall mirrors show indoor reflections/frames/solid walls behind them — put them in "mirrors", NEVER in "windows"! Bright reflection in a mirror is NOT a window.
+- GLASS PANEL vs WINDOW: Interior glass partitions/cabinet glass go in "glass_panels", NOT "windows" (only exterior daylight openings with frames/sills go in "windows").
+- DOOR vs APPLIANCE: Dark doorways/recesses/openings go in "doors", NEVER call them refrigerators or cabinets.
+- BUILT-IN SHELVES & APPLIANCES: Wall-mounted/floor-to-ceiling bookcases and fixed cabinetry go in "built_in_structures"; stove, sink, chimney, fridge, washing machine go in "fixed_appliances".
+- NO MERGING: Scan left-to-right, foreground-to-background. Emit a SEPARATE entry for EACH distinct wall, door, window, mirror, bed, wardrobe (check back corners too!), table, chair, nightstand, shelf. Give unique "element_id" (e.g. "window_1", "mirror_1", "wardrobe_1", "wardrobe_2", "bed_1", "bed_2") and normalized "object_type".
+- Use "bounds_norm": [x_min,y_min,x_max,y_max] (0.0-1.0) ONLY when edges are visible; otherwise omit.
+- Add short "relationship" when helpful (e.g. "between bed_1 and bed_2", "on right wall").
+- Mark obscured/uncertain items confidence="low" or "uncertain" — if uncertain, preserve original appearance instead of guessing.
+- Keep EVERY string very short (2-5 words) and OMIT null keys so JSON fits comfortably under 850 tokens.
 
-Required JSON schema:
+Compact element object (include short description/color/material/condition so UI cards stay rich):
+{"element_id":"wardrobe_1","object_type":"wardrobe","name":"wood wardrobe","description":"Two-door dark wooden wardrobe","color":"dark brown","material":"wood","condition":"aged/worn","position":"back corner","relationship":"behind bed_2","approx_size_note":"tall","bounds_norm":[0.52,0.33,0.69,0.68],"confidence":"medium","is_permanent":false}
+
+REQUIRED JSON ORDER:
 {
-  "room_type_estimate": "string",
-  "overall_summary": "1-2 concise sentences",
-  "furniture": [{"name": "string", "description": "string|null", "color": "string|null", "material": "string|null", "condition": "string|null", "confidence": "high|medium|low|uncertain"}],
-  "flooring": [{"name": "string", "description": "string|null", "color": "string|null", "material": "string|null", "condition": "string|null", "confidence": "high|medium|low|uncertain"}],
-  "walls": [{"name": "string", "description": "string|null", "color": "string|null", "material": "string|null", "condition": "string|null", "confidence": "high|medium|low|uncertain"}],
-  "doors": [{"name": "string", "description": "string|null", "color": "string|null", "material": "string|null", "condition": "string|null", "confidence": "high|medium|low|uncertain"}],
-  "windows": [{"name": "string", "description": "string|null", "color": "string|null", "material": "string|null", "condition": "string|null", "confidence": "high|medium|low|uncertain"}],
-  "lighting": [{"name": "string", "description": "string|null", "color": "string|null", "material": "string|null", "condition": "string|null", "confidence": "high|medium|low|uncertain"}],
-  "decorations": [{"name": "string", "description": "string|null", "color": "string|null", "material": "string|null", "condition": "string|null", "confidence": "high|medium|low|uncertain"}],
-  "color_palette_observed": ["string"],
-  "space_and_layout_notes": "1 concise sentence",
+  "room_type_estimate": "str (short human label)",
+  "room_type_canonical": "bedroom|kitchen|living room|dining room|bathroom|study room|office|other|unknown",
+  "room_type_confidence": 0.0,
+  "room_purpose_summary": "3-6 words on room function",
+  "overall_summary": "1 very short sentence",
+  "walls": [element — each visible wall, position, and corner/boundary],
+  "doors": [element — each visible door or [] if none visible],
+  "windows": [each true EXTERIOR window with "exterior_evidence":"sky/trees/curtains/mullions/sill" — NEVER mirrors!],
+  "mirrors": [each visible wall/standing mirror or [] if none],
+  "glass_panels": [each interior glass panel/partition or [] if none],
+  "ceiling": [ceiling shape, height feel, fixed beams/fixtures],
+  "floor_boundaries": "short note on floor edges/corners or null",
+  "fixed_architectural_elements": [columns, beams, radiators, niches, plumbing, switches],
+  "built_in_structures": [built-in bookcases, wall shelves, alcove cabinetry],
+  "fixed_appliances": [stove, sink, fridge, washing machine, chimney],
+  "camera_viewpoint": "short note e.g. 'eye-level corner view'",
+  "perspective_notes": "vanishing point, framing, verticals",
+  "furniture": [ALWAYS list major pieces first — bed, wardrobe, sofa, table, desk, chair separately with description, color, material, condition, id, pos, bounds],
+  "flooring": [element with description, color, material, condition],
+  "lighting": [element with description, color, material, condition],
+  "decorations": [element if clearly visible],
+  "color_palette_observed": ["str"],
+  "space_and_layout_notes": "1 concise sentence on arrangement",
   "improvement_areas": ["short bullet"],
+  "uncertainties": ["short bullet"]
+}
+"""
+
+
+ROOM_STAGE2_SYSTEM_PROMPT = """You are completing Stage 2 of a strict room-preservation audit:
+1) Inventory EVERY individual movable furniture item with rich details (description, color, material, condition — NEVER merge two beds, wardrobes, tables, chairs, or nightstands!).
+2) Fill flooring, lighting, decorations, color_palette_observed, and improvement_areas if missing.
+3) Re-audit EVERY Stage 1 "window_*" opening for BRIGHT MIRROR vs EXTERIOR WINDOW confusion!
+   - Check frame style, indoor reflections (lamps/ceiling/chairs/room walls), solid wall continuity around frame, curtains, and outdoor visibility (sky/trees/buildings/mullions/exterior sill).
+   - NEVER classify a bright rectangle as a window from brightness alone!
+   - Verdict MUST be one of: "exterior_window", "wall_mirror", "glass_panel", or "uncertain".
+
+Return ONLY compact valid JSON (omit null keys, max 10 furniture items):
+{
+  "furniture": [{"element_id":"bed_1","object_type":"bed","name":"metal bed","description":"Single iron-frame bed with patterned blanket","color":"brown/multicolor","material":"metal","condition":"worn/dusty","position":"left fg","relationship":"next to nightstand_1","approx_size_note":"single","bounds_norm":[0.0,0.4,0.4,0.65],"confidence":"high","is_permanent":false}],
+  "flooring": [{"name":"floor","description":"surface description","color":"str","material":"str","condition":"str","confidence":"medium"}],
+  "lighting": [{"name":"light","description":"fixture description","color":"str","material":"str","condition":"str","confidence":"medium"}],
+  "decorations": [{"name":"decor","description":"short note","color":"str","material":"str","confidence":"medium"}],
+  "color_palette_observed": ["str"],
+  "improvement_areas": ["short bullet"],
+  "window_audit": [{"element_id":"window_1","verdict":"exterior_window|wall_mirror|glass_panel|uncertain","reason":"short visual evidence"}],
+  "space_and_layout_notes": "1 concise sentence",
   "uncertainties": ["short bullet"]
 }
 """
@@ -121,12 +174,21 @@ class GroqVisionService:
         if additional_context:
             user_text += f" Additional user context: {additional_context.strip()}"
 
-        logger.info("Calling Groq Vision model=%s for image=%s", model, image_path.name)
+        # Stage 1 reserve leaves room inside Groq's 1,000 OTPM free-tier ceiling for Stage 2!
+        stage1_max_tokens = min(int(settings.groq_vision_max_tokens), 600)
+        stage2_max_tokens = max(256, min(350, int(settings.groq_vision_max_tokens) - stage1_max_tokens))
+
+        logger.info(
+            "Calling Groq Vision Stage 1 model=%s max_tokens=%d for image=%s",
+            model,
+            stage1_max_tokens,
+            image_path.name,
+        )
         try:
             completion = client.chat.completions.create(
                 model=model,
                 temperature=0.2,
-                max_tokens=settings.groq_vision_max_tokens,
+                max_tokens=stage1_max_tokens,
                 response_format={"type": "json_object"},
                 messages=[
                     {"role": "system", "content": ROOM_ANALYSIS_SYSTEM_PROMPT},
@@ -161,6 +223,15 @@ class GroqVisionService:
                 model,
                 err_msg,
             )
+            if settings.gemini_api_key:
+                logger.info("Attempting approved-stack Gemini Vision fallback (%s)...", settings.gemini_model)
+                fallback = self._analyze_with_gemini_fallback(
+                    image_path=image_path,
+                    mime_type=mime_type,
+                    additional_context=additional_context,
+                )
+                if fallback is not None:
+                    return fallback
             raise ExternalServiceError(
                 "Groq Vision rate limit exceeded. Please retry shortly.",
                 status_code=429,
@@ -213,10 +284,33 @@ class GroqVisionService:
                 error_code="GROQ_API_ERROR",
             ) from exc
 
-        content = completion.choices[0].message.content or ""
+        choice0 = completion.choices[0]
+        finish_reason = getattr(choice0, "finish_reason", None)
+        content = choice0.message.content or ""
         try:
             parsed = _extract_json_object(content)
+            # Normalize room classification BEFORE strict Literal validation so free-text never crashes parse
+            raw_canon = parsed.get("room_type_canonical")
+            raw_est = parsed.get("room_type_estimate")
+            canon_val, recognized = classify_canonical_room_type(
+                str(raw_canon) if raw_canon is not None else str(raw_est or "")
+            )
+            if not recognized and raw_est:
+                canon_val, recognized = classify_canonical_room_type(str(raw_est))
+            parsed["room_type_canonical"] = canon_val
+
+            raw_conf = parsed.get("room_type_confidence")
+            try:
+                conf_val = max(0.0, min(1.0, float(raw_conf))) if raw_conf is not None else (0.75 if recognized else 0.35)
+            except (TypeError, ValueError):
+                conf_val = 0.75 if recognized else 0.35
+            parsed["room_type_confidence"] = round(conf_val, 2)
+            parsed["needs_room_confirmation"] = bool(
+                canon_val in ("other", "unknown") or conf_val < ROOM_CONFIRMATION_CONFIDENCE_THRESHOLD
+            )
+
             analysis = RoomAnalysisResult.model_validate(parsed)
+            assign_stable_element_ids(analysis)
         except (ValueError, ValidationError) as exc:
             logger.error("Failed to validate Groq Vision JSON response: %s", exc)
             raise ExternalServiceError(
@@ -224,7 +318,236 @@ class GroqVisionService:
                 error_code="GROQ_INVALID_RESPONSE",
             ) from exc
 
+        # Compact Stage 2: fires ONLY when furniture was truncated/omitted OR any window needs bright-mirror verification.
+        windows_need_audit = any(not has_clear_exterior_evidence(w) for w in analysis.windows)
+        needs_stage2 = (
+            finish_reason == "length"
+            or (
+                len(analysis.furniture) == 0
+                and (
+                    analysis.room_type_canonical != "unknown"
+                    or len(analysis.built_in_structures) > 0
+                    or len(analysis.walls) > 0
+                )
+            )
+            or windows_need_audit
+        )
+        if needs_stage2:
+            self._run_stage2_inventory_and_mirror_audit(
+                client=client,
+                model=model,
+                data_url=data_url,
+                analysis=analysis,
+                max_tokens=stage2_max_tokens,
+            )
+            assign_stable_element_ids(analysis)
+
+        # Deterministic post-check for any remaining ambiguous bright openings
+        for warn in audit_ambiguous_windows(analysis):
+            if warn not in analysis.uncertainties:
+                analysis.uncertainties.append(warn)
+        analysis.furniture_counts = compute_furniture_counts(analysis)
         return analysis, model
+
+    def _run_stage2_inventory_and_mirror_audit(
+        self,
+        client: Groq,
+        model: str,
+        data_url: str,
+        analysis: RoomAnalysisResult,
+        max_tokens: int,
+    ) -> None:
+        """Compact Stage 2 recovering omitted furniture and disambiguating bright mirrors vs windows."""
+        id_summary = {
+            "room_type": analysis.room_type_canonical,
+            "walls": [w.element_id for w in analysis.walls],
+            "doors": [d.element_id for d in analysis.doors],
+            "windows": [
+                {"id": w.element_id, "name": w.name, "pos": w.position, "bounds": w.bounds_norm.model_dump() if w.bounds_norm else None}
+                for w in analysis.windows
+            ],
+            "mirrors": [m.element_id for m in analysis.mirrors],
+            "built_ins": [b.element_id for b in analysis.built_in_structures],
+        }
+        user_msg = (
+            f"Stage 1 architecture IDs (keep consistent): {json.dumps(id_summary)}. "
+            "List EVERY movable furniture item separately (do NOT omit desks, chairs, beds, wardrobes, tables, TVs) "
+            "and verify whether each Stage 1 window_* is truly an exterior window or a wall mirror/glass panel/uncertain."
+        )
+        try:
+            logger.info("Calling Groq Vision Stage 2 (furniture + mirror audit) max_tokens=%d", max_tokens)
+            s2 = client.chat.completions.create(
+                model=model,
+                temperature=0.1,
+                max_tokens=max_tokens,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": ROOM_STAGE2_SYSTEM_PROMPT},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": user_msg},
+                            {"type": "image_url", "image_url": {"url": data_url}},
+                        ],
+                    },
+                ],
+            )
+            s2_raw = _extract_json_object(s2.choices[0].message.content or "{}")
+        except RateLimitError:
+            logger.warning("Groq Vision Stage 2 deferred (OTPM rate limit); preserving Stage 1 result.")
+            analysis.uncertainties.append("Stage 2 furniture/mirror audit deferred (Groq OTPM rate limit).")
+            return
+        except Exception as exc:
+            logger.warning("Groq Vision Stage 2 skipped safely (%s); preserving Stage 1 result.", type(exc).__name__)
+            return
+
+        # Merge recovered furniture ONLY if Stage 1 had none or Stage 2 found strictly more items
+        s2_furn_raw = s2_raw.get("furniture")
+        if isinstance(s2_furn_raw, list) and s2_furn_raw:
+            parsed_furn: list[DetectedElement] = []
+            for item in s2_furn_raw[:10]:
+                if isinstance(item, dict) and item.get("name"):
+                    try:
+                        parsed_furn.append(DetectedElement.model_validate(item))
+                    except ValidationError:
+                        continue
+            if len(parsed_furn) > len(analysis.furniture):
+                analysis.furniture = parsed_furn
+
+        # Apply strict bright-mirror vs window corrections
+        audits = s2_raw.get("window_audit")
+        if isinstance(audits, list) and audits and analysis.windows:
+            verdict_by_id = {
+                str(a.get("element_id") or "").strip().lower(): a
+                for a in audits
+                if isinstance(a, dict) and a.get("element_id")
+            }
+            kept_windows: list[DetectedElement] = []
+            for w in analysis.windows:
+                wid = (w.element_id or "").strip().lower()
+                audit = verdict_by_id.get(wid)
+                if not audit:
+                    kept_windows.append(w)
+                    continue
+                verdict = str(audit.get("verdict") or "").strip().lower()
+                reason = str(audit.get("reason") or "").strip()
+                if verdict == "wall_mirror":
+                    w.object_type = "mirror"
+                    w.description = reason or "Reclassified from bright reflection/frame audit"
+                    w.exterior_evidence = None
+                    w.element_id = None  # assign_stable_element_ids gives mirror_N
+                    analysis.mirrors.append(w)
+                    analysis.uncertainties.append(f"Reclassified {wid} from window to wall mirror ({reason or 'mirror cues'}).")
+                elif verdict == "glass_panel":
+                    w.object_type = "glass_panel"
+                    w.description = reason or "Interior glass panel"
+                    w.element_id = None
+                    analysis.glass_panels.append(w)
+                elif verdict == "uncertain":
+                    w.confidence = "low"
+                    w.exterior_evidence = f"uncertain: {reason}" if reason else "uncertain"
+                    kept_windows.append(w)
+                else:
+                    if reason and not w.exterior_evidence:
+                        w.exterior_evidence = reason
+                    kept_windows.append(w)
+            analysis.windows = kept_windows
+
+        if not analysis.space_and_layout_notes and isinstance(s2_raw.get("space_and_layout_notes"), str):
+            analysis.space_and_layout_notes = s2_raw["space_and_layout_notes"].strip()
+        for list_field in ("flooring", "lighting", "decorations"):
+            if not getattr(analysis, list_field) and isinstance(s2_raw.get(list_field), list):
+                parsed_list: list[DetectedElement] = []
+                for item in s2_raw[list_field][:6]:
+                    if isinstance(item, dict) and item.get("name"):
+                        try:
+                            parsed_list.append(DetectedElement.model_validate(item))
+                        except ValidationError:
+                            continue
+                if parsed_list:
+                    setattr(analysis, list_field, parsed_list)
+        if not analysis.color_palette_observed and isinstance(s2_raw.get("color_palette_observed"), list):
+            analysis.color_palette_observed = [str(c).strip() for c in s2_raw["color_palette_observed"][:8] if str(c).strip()]
+        if not analysis.improvement_areas and isinstance(s2_raw.get("improvement_areas"), list):
+            analysis.improvement_areas = [str(a).strip() for a in s2_raw["improvement_areas"][:6] if str(a).strip()]
+        if isinstance(s2_raw.get("uncertainties"), list):
+            for u in s2_raw["uncertainties"][:4]:
+                if isinstance(u, str) and u.strip() and u.strip() not in analysis.uncertainties:
+                    analysis.uncertainties.append(u.strip())
+
+    def _analyze_with_gemini_fallback(
+        self,
+        image_path: Path,
+        mime_type: str = "image/jpeg",
+        additional_context: Optional[str] = None,
+    ) -> Optional[tuple[RoomAnalysisResult, str]]:
+        """Fallback to existing approved-stack Gemini Vision when Groq hits free-tier 429 limits."""
+        settings = get_settings()
+        if not settings.gemini_api_key:
+            return None
+        try:
+            from google import genai
+            from google.genai import types
+
+            _inject_system_truststore()
+            client = genai.Client(api_key=settings.gemini_api_key.strip())
+            img_bytes = image_path.read_bytes()
+            full_prompt = (
+                f"{ROOM_ANALYSIS_SYSTEM_PROMPT}\n\n"
+                "CRITICAL EXTRACTION RULES (no token squeeze — include ALL visible elements!):\n"
+                "1. List EVERY individual movable furniture item separately (NEVER omit wardrobes, beds, desks, chairs, sofas, tables, nightstands, TVs, trunks!).\n"
+                "2. BRIGHT MIRROR vs WINDOW: Wall mirrors have flat/decorative frames, sit flush on solid interior walls, or show indoor reflections (lamps, ceiling, chairs, opposite wall). Put them in 'mirrors', NEVER in 'windows'! Only classify 'windows' when clear exterior proof exists (sky, trees, buildings, exterior sill, mullions, blinds/curtains) and fill 'exterior_evidence'.\n"
+                "3. Keep dark doorways/openings in 'doors' (NEVER refrigerators/cabinets).\n"
+                "4. List ALL built-in bookshelves/wall cabinets in 'built_in_structures' and fixed stove/sink/fridge/washer in 'fixed_appliances'.\n"
+                "5. Supply normalized bounds_norm [x_min,y_min,x_max,y_max] in [0.0,1.0] ONLY where edges are clearly visible.\n"
+                "6. Do NOT invent missing doors or windows; return [] when absent.\n"
+                "7. RICH DETAILS REQUIRED (like the original detailed Vision report): for EVERY furniture, wall, window, door, flooring, lighting, and decoration item, populate description, color, material, and condition honestly, plus overall_summary, color_palette_observed, space_and_layout_notes, improvement_areas, and uncertainties.\n"
+            )
+            if additional_context:
+                full_prompt += f"Additional context: {additional_context.strip()}\n"
+
+            resp = client.models.generate_content(
+                model=settings.gemini_model,
+                contents=[
+                    types.Part.from_bytes(data=img_bytes, mime_type=mime_type or "image/jpeg"),
+                    full_prompt,
+                ],
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    max_output_tokens=3072,
+                    response_mime_type="application/json",
+                ),
+            )
+            parsed = _extract_json_object(resp.text or "")
+            raw_canon = parsed.get("room_type_canonical")
+            raw_est = parsed.get("room_type_estimate")
+            canon_val, recognized = classify_canonical_room_type(
+                str(raw_canon) if raw_canon is not None else str(raw_est or "")
+            )
+            if not recognized and raw_est:
+                canon_val, recognized = classify_canonical_room_type(str(raw_est))
+            parsed["room_type_canonical"] = canon_val
+
+            raw_conf = parsed.get("room_type_confidence")
+            try:
+                conf_val = max(0.0, min(1.0, float(raw_conf))) if raw_conf is not None else (0.75 if recognized else 0.35)
+            except (TypeError, ValueError):
+                conf_val = 0.75 if recognized else 0.35
+            parsed["room_type_confidence"] = round(conf_val, 2)
+            parsed["needs_room_confirmation"] = bool(
+                canon_val in ("other", "unknown") or conf_val < ROOM_CONFIRMATION_CONFIDENCE_THRESHOLD
+            )
+
+            analysis = RoomAnalysisResult.model_validate(parsed)
+            assign_stable_element_ids(analysis)
+            for warn in audit_ambiguous_windows(analysis):
+                if warn not in analysis.uncertainties:
+                    analysis.uncertainties.append(warn)
+            analysis.furniture_counts = compute_furniture_counts(analysis)
+            return analysis, f"gemini:{settings.gemini_model}"
+        except Exception as exc:
+            logger.warning("Gemini Vision fallback failed gracefully (%s): %s", type(exc).__name__, str(exc)[:200])
+            return None
 
 
 groq_vision_service = GroqVisionService()

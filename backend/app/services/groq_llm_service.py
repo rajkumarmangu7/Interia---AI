@@ -28,6 +28,7 @@ from app.services.cost_estimation_service import (
     parse_budget_inr,
 )
 from app.services.gemini_pricing_service import gemini_pricing_service
+from app.services.product_catalog_service import get_verified_products_by_category
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.logger import get_logger
 from app.utils.tls import inject_system_truststore
@@ -42,6 +43,9 @@ Mandatory budget & sizing rules:
 - Prioritize affordable, practical Indian-market materials when the budget is limited (emulsion/distemper paint, laminate/engineered wood, LED panels, cotton/linen curtains, woven rugs).
 - Cover bed/sofa/furniture, wardrobes/storage, flooring, wall paint/treatments, ceiling treatment, lighting, curtains/furnishings, and minimal decor.
 - Explicitly avoid expensive materials (Italian marble, solid teak veneer, ornate false ceilings, designer chandeliers) and unnecessary furniture on ultra_budget or economy tiers.
+- Preserve the visible room architecture (walls, doors, windows, ceiling, camera viewpoint) and existing furniture count/positions from Vision analysis unless an item is explicitly excluded by the budget plan.
+- When approved catalog products are listed in the prompt (marked [VERIFIED PRODUCT]), use those EXACT product names, brands, and INR prices in your recommendations — do NOT independently suggest unaffordable alternatives.
+- Clearly distinguish indicative/estimated items from verified published catalog products.
 - If budget_validation_status is 'revised_to_fit' or 'insufficient_budget', clearly prioritize essential items first and suggest phased upgrades.
 - All estimated_budget_note values must be realistic approximate INR ranges matching the budget tier (never invent exact supplier quotes or brand URLs).
 
@@ -99,27 +103,59 @@ def _build_user_prompt(
     )
     cost_summary = "Not computed (no numeric INR budget or manual dimensions provided)."
     if budget_evaluation is not None:
-        lines = [
-            f"- {item.category}: {item.item} (~Rs. {item.estimated_cost_inr:,.0f})"
-            + (" [UPGRADE FROM REMAINING BUDGET]" if item.is_upgrade else "")
-            for item in budget_evaluation.item_breakdown
-        ]
+        lines = []
+        for item in budget_evaluation.item_breakdown:
+            tag = " [VERIFIED PRODUCT]" if item.is_price_verified else " [INDICATIVE ESTIMATE]"
+            meta_parts = []
+            if item.brand:
+                meta_parts.append(f"brand={item.brand}")
+            if item.dimensions:
+                meta_parts.append(f"size={item.dimensions}")
+            if item.material_and_finish:
+                meta_parts.append(f"material={item.material_and_finish}")
+            if item.gst_included_in_mrp:
+                meta_parts.append("MRP incl. GST")
+            meta_str = f" ({', '.join(meta_parts)})" if meta_parts else ""
+            lines.append(
+                f"- {item.category}: {item.item} (~Rs. {item.estimated_cost_inr:,.0f}){tag}{meta_str}"
+                + (" [UPGRADE FROM REMAINING BUDGET]" if item.is_upgrade else "")
+            )
         if budget_evaluation.revision_notes:
             lines.append("Revisions applied: " + " | ".join(budget_evaluation.revision_notes))
         if budget_evaluation.upgrade_notes:
             lines.append("Upgrades funded by remaining budget: " + " | ".join(budget_evaluation.upgrade_notes))
         lines.append(
             f"Final Estimated Total: Rs. {budget_evaluation.total_estimated_cost_inr:,.0f} "
-            f"(Remaining Buffer: Rs. {budget_evaluation.remaining_budget_inr:,.0f}, "
+            f"(Verified Products: Rs. {budget_evaluation.verified_total_inr:,.0f}, "
+            f"Indicative Allowances: Rs. {budget_evaluation.estimated_total_inr:,.0f}, "
+            f"Remaining Buffer: Rs. {budget_evaluation.remaining_budget_inr:,.0f}, "
             f"Tier: {budget_evaluation.budget_tier}, Status: {budget_evaluation.budget_validation_status})"
         )
         cost_summary = "\n".join(lines)
 
     analysis_json = (
-        payload.room_analysis.model_dump_json(indent=2)
+        payload.room_analysis.model_dump_json(indent=2, exclude_none=True)
         if payload.room_analysis
         else "No prior room analysis provided."
     )
+    inv_summary = "Not available"
+    if payload.room_analysis is not None:
+        parts = []
+        if payload.room_analysis.walls:
+            parts.append(f"walls={len(payload.room_analysis.walls)}")
+        if payload.room_analysis.doors:
+            parts.append(f"doors={len(payload.room_analysis.doors)}")
+        if payload.room_analysis.windows:
+            parts.append(f"windows={len(payload.room_analysis.windows)}")
+        if payload.room_analysis.ceiling:
+            parts.append(f"ceiling={len(payload.room_analysis.ceiling)}")
+        if payload.room_analysis.camera_viewpoint:
+            parts.append(f"viewpoint='{payload.room_analysis.camera_viewpoint}'")
+        if payload.room_analysis.furniture_counts:
+            cnts = ", ".join(f"{v} {k}(s)" for k, v in sorted(payload.room_analysis.furniture_counts.items()))
+            parts.append(f"furniture_counts=[{cnts}]")
+        if parts:
+            inv_summary = "; ".join(parts)
 
     return (
         f"Room Type: {payload.room_type}\n"
@@ -130,6 +166,7 @@ def _build_user_prompt(
         f"Renovation Budget: {budget_display}\n"
         f"Budget Constraints & Material Guidance: {constraints_str or 'Use practical, cost-conscious materials.'}\n"
         f"Additional Instructions: {payload.additional_instructions or 'None'}\n\n"
+        f"Detected Architecture & Furniture Counts (preserve unless budget excludes): {inv_summary}\n\n"
         f"Approximate INR Cost Breakdown (stay within these limits):\n{cost_summary}\n\n"
         f"Existing Room Analysis (from vision model):\n{analysis_json}\n\n"
         "Generate the structured budget-compliant interior design recommendations JSON now."
@@ -184,9 +221,18 @@ class GroqLLMService:
                         force_retry=False,
                     )
                 )
-            elif db is not None:
-                # Fall back to cached national online catalog prices if any exist without forcing a city
-                live_msg = "Enter a project city to match city-specific and published online prices."
+            if db is not None:
+                catalog_products = get_verified_products_by_category(db)
+                if catalog_products:
+                    researched_map = catalog_products
+                    if not live_msg:
+                        total_prod = sum(len(v) for v in catalog_products.values())
+                        live_status = "cached_grounded"
+                        live_msg = (
+                            f"Using {total_prod} verified product(s) from MongoDB `products` catalog."
+                        )
+                elif not payload.location_city:
+                    live_msg = "Enter a project city to match city-specific and published online prices."
             budget_evaluation = estimate_renovation_budget(
                 room_type=payload.room_type,
                 dimensions=payload.dimensions,

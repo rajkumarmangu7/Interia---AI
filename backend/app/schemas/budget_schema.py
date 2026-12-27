@@ -111,6 +111,16 @@ class CostBreakdownItem(BaseModel):
     tax_or_delivery_inr: float = Field(default=0.0, ge=0)
     rounding_adjustment_inr: float = 0.0
     calculation_formula: Optional[str] = None
+    product_id: Optional[str] = None
+    brand: Optional[str] = None
+    dimensions: Optional[str] = None
+    material_and_finish: Optional[str] = None
+    image_url: Optional[str] = None
+    gst_included_in_mrp: bool = False
+    gst_rate_pct: Optional[float] = None
+    delivery_cost_inr: Optional[float] = None
+    installation_cost_inr: Optional[float] = None
+    is_price_verified: bool = False
     price_source: PriceSourceInfo = Field(default_factory=PriceSourceInfo)
 
 
@@ -122,6 +132,21 @@ class BudgetAllocationItem(BaseModel):
     allocated_amount_inr: float
     estimated_amount_inr: float
     variance_inr: float
+
+
+class PhasedMakeoverOption(BaseModel):
+    """Defined phased/basic makeover alternative when full renovation exceeds budget."""
+
+    title: str
+    description: str
+    estimated_cost_inr: float = Field(..., ge=0)
+    remaining_budget_inr: float
+    fits_budget: bool
+    verified_products_total_inr: float = 0.0
+    indicative_total_inr: float = 0.0
+    items: List[CostBreakdownItem] = Field(default_factory=list)
+    excluded_items: List[str] = Field(default_factory=list)
+    rationale: str
 
 
 class BudgetEvaluationResult(BaseModel):
@@ -148,6 +173,23 @@ class BudgetEvaluationResult(BaseModel):
     location_city: Optional[str] = None
     researched_prices_applied: int = 0
     indicative_items_count: int = 0
+    verified_total_inr: float = 0.0
+    estimated_total_inr: float = 0.0
+    # Phase 1.1 explicit 5-bucket cost transparency breakdown
+    verified_products_total_inr: float = 0.0
+    indicative_labour_total_inr: float = 0.0
+    indicative_delivery_install_total_inr: float = 0.0
+    unverified_expenses_total_inr: float = 0.0
+    taxes_included_note: Optional[str] = None
+    planning_vs_quote_notice: str = (
+        "PLANNING ESTIMATE (NOT A CONFIRMED QUOTATION): Published online MRPs reflect retailer "
+        "list prices (GST included where noted); labour, delivery, painting, and reserve lines "
+        "are indicative planning allowances. Confirm site quotes before purchase."
+    )
+    phased_makeover_option: Optional[PhasedMakeoverOption] = None
+    tax_and_delivery_note: Optional[str] = None
+    can_generate_image: bool = True
+    budget_tier_basis: Optional[str] = None
     source_validation_summary: Optional[str] = None
     line_items_sum_matches_total: bool = True
     live_verification_status: LiveVerificationStatus = "not_requested"

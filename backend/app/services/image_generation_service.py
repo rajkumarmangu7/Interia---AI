@@ -23,6 +23,11 @@ import httpx
 from PIL import Image
 
 from app.config.settings import get_settings
+from app.schemas.analysis_schema import (
+    DetectedElement,
+    RoomAnalysisResult,
+    compute_furniture_counts,
+)
 from app.schemas.image_generation_schema import (
     ImageGenerationRequest,
     ImageGenerationStatusResponse,
@@ -30,6 +35,10 @@ from app.schemas.image_generation_schema import (
 from app.services.cost_estimation_service import (
     build_budget_prompt_constraints,
     determine_budget_tier,
+)
+from app.services.preservation_map_service import (
+    build_preservation_map,
+    format_preservation_map_prompt,
 )
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.file_handler import save_generated_image
@@ -105,24 +114,28 @@ STYLE_VISUAL_GUIDES = {
 
 BUDGET_VISUAL_FINISH_GUIDES = {
     "ultra_budget": (
-        "Ultra-Budget / Essentials Only finish: basic matte distemper or plain emulsion paint, "
-        "simple flat-pack engineered wood or slim metal-frame fixtures and units, plain cotton soft textiles where appropriate, "
-        "basic warm LED batten or simple bulb fixtures, keep existing floor clean, clutter removed"
+        "Ultra-Budget / Essentials Only interior finish (Rs. 20,000 level): basic matte distemper or plain emulsion paint "
+        "on existing walls, economical flat-pack engineered wood or slim steel-frame furniture (e.g., simple metal bed frame), "
+        "plain single-layer cotton/net curtains, basic warm table lamp or LED bulb fixture, retain existing usable flooring "
+        "cleaned neatly, minimal clutter-free decor. Keep all walls, doors, windows, ceiling, and room geometry identical"
     ),
     "economy": (
-        "Economy / Value-Focused finish: fresh washable emulsion paint with one clean accent wall, "
-        "practical laminate engineered wood finishes, simple ready-made textiles where appropriate, "
-        "simple LED ceiling panel plus one affordable accent light, clean floor styling, 1-2 minimal accents"
+        "Economy / Value-Focused interior finish (Rs. 60,000 level): fresh washable emulsion paint with one clean accent wall "
+        "on the existing wall plane, practical laminate furniture and coordinated bedside/storage pieces, ready-made cotton/linen "
+        "curtains, simple table or pendant light fixture, clean area rug over existing floor, 1-2 framed prints or simple accents. "
+        "Keep all walls, doors, windows, ceiling, and room geometry identical"
     ),
     "mid_range": (
-        "Mid-Range / Balanced finish: rich matte emulsion with refined accent wall, modular laminate finishes "
-        "with warm wood grain and neat storage, layered modern textiles where appropriate, warm recessed LED downlights "
-        "with one simple pendant or task light, clean flooring finish, tasteful minimal decor"
+        "Mid-Range / Balanced interior finish (Rs. 1,00,000 level): rich matte emulsion paint on existing walls with a subtle "
+        "accent colour, quality upholstered or modular laminate furniture, sheer or layered curtains on existing window rods, "
+        "refined warm pendant or task lighting using existing ceiling/wall points, coordinated rug, and curated wall mirror or art. "
+        "Keep all walls, doors, windows, ceiling, and room geometry identical — NO false ceiling, NO cove lighting soffit, NO wall extensions"
     ),
     "premium": (
-        "Premium / High-Finish look: designer smooth emulsion with restrained accent feature wall, "
-        "refined hardwood or tailored finishes, bespoke cabinetry or upholstery appropriate to this room type, "
-        "layered warm architectural lighting with pendant and subtle cove glow, premium flooring finish, curated focal art"
+        "Premium / High-Finish interior styling strictly inside the existing room shell: designer smooth emulsion finish "
+        "on existing walls, refined hardwood or tailored upholstered furniture and textiles, floor-length tailored drapery "
+        "on existing window openings, statement pendant or lamp fixtures on existing electrical points, high-quality rug, "
+        "and curated focal artwork. Strictly NO false ceiling, NO added cove soffit, NO altered windows/doors, NO unrequested wall partitions"
     ),
 }
 
@@ -165,6 +178,12 @@ ROOM_TYPE_LOCK_RULES = {
         "replace": "wall and floor tiles, vanity cabinet finish, mirror frame, warm mirror/ceiling lighting, fittings, and neat bathroom accessories",
         "forbidden": "bed, mattress, bedroom, sofa, couch, living room, kitchen cabinets, stove, gas hob, dining table, wardrobe",
     },
+    "office": {
+        "canonical": "office",
+        "keep": "strictly a home office/workspace with the exact desk zone, storage wall, window position, door frame, ceiling height, and camera perspective",
+        "replace": "wall paint colours, work desk and ergonomic chair, modular filing/shelving finishes, task and ceiling lighting, window blinds/curtains, and tidy office accessories",
+        "forbidden": "bed, mattress, bedding, bedroom, sofa set, living room sectional, kitchen cabinets, stove, gas hob, sink, dining table",
+    },
 }
 
 
@@ -172,17 +191,19 @@ def _resolve_room_lock(room_type: str) -> dict:
     rt = (room_type or "").strip().lower()
     if "kitchen" in rt:
         return ROOM_TYPE_LOCK_RULES["kitchen"]
-    if "bed" in rt:
-        return ROOM_TYPE_LOCK_RULES["bedroom"]
-    if "living" in rt or "hall" in rt or "lounge" in rt:
-        return ROOM_TYPE_LOCK_RULES["living room"]
-    if "study" in rt or "office" in rt or "work" in rt:
-        return ROOM_TYPE_LOCK_RULES["study room"]
+    if any(k in rt for k in ("bath", "washroom", "restroom", "toilet", "shower", "wc")):
+        return ROOM_TYPE_LOCK_RULES["bathroom"]
     if "dining" in rt:
         return ROOM_TYPE_LOCK_RULES["dining room"]
-    if "bath" in rt or "washroom" in rt or "toilet" in rt:
-        return ROOM_TYPE_LOCK_RULES["bathroom"]
-    label = rt or "room"
+    if any(k in rt for k in ("bed", "dormitory", "dorm")):
+        return ROOM_TYPE_LOCK_RULES["bedroom"]
+    if any(k in rt for k in ("office", "workspace", "workstation")):
+        return ROOM_TYPE_LOCK_RULES["office"]
+    if any(k in rt for k in ("study", "library")):
+        return ROOM_TYPE_LOCK_RULES["study room"]
+    if any(k in rt for k in ("living", "hall", "lounge", "parlor", "parlour", "sitting")):
+        return ROOM_TYPE_LOCK_RULES["living room"]
+    label = rt if rt and rt not in ("unknown", "uncertain", "other") else "room"
     return {
         "canonical": label,
         "keep": f"strictly the exact same {label} function, fixture placement, walls, doors, windows, ceiling height, and camera perspective",
@@ -191,66 +212,430 @@ def _resolve_room_lock(room_type: str) -> dict:
     }
 
 
-def _strength_edit_instruction(strength: float, design_style: str, room_type: str) -> str:
-    """Translate the transformation strength slider into a strict, room-locked FLUX.2 edit instruction."""
+KITCHEN_BUDGET_VISUAL_FINISH_GUIDES = {
+    "ultra_budget": (
+        "Ultra-Budget / Basic Kitchen Finish (Rs. 20,000 level): simple repainted or economical plain laminate base cabinet shutters "
+        "with basic steel bar handles, retain the existing dark/basic countertop cleaned neatly, plain white ceramic backsplash tiles "
+        "(no luxury marble or designer tiling), simple exposed warm LED tube/batten ceiling light, open stainless-steel wall rack for "
+        "everyday jars/plates, plain matte painted walls, minimal clutter-free styling. Keep exact kitchen walls, window, door, ceiling, "
+        "sink, stove/hob position, plumbing, and camera perspective unchanged"
+    ),
+    "economy": (
+        "Economy / Value Kitchen Finish (Rs. 35,000-50,000 level): fresh washable emulsion paint, upgraded solid-colour matte laminate "
+        "cabinet shutters with clean brushed-steel handles, tidy granite countertop polish, clean standard ceramic backsplash tiles, "
+        "simple LED ceiling panel plus basic task bulb, neat countertop organizer. Keep exact kitchen walls, window, door, ceiling, "
+        "sink, stove/hob position, and camera perspective unchanged"
+    ),
+    "mid_range": (
+        "Mid-Range Kitchen Makeover (Rs. 60,000 level): clearly upgraded TWO-TONE modular kitchen cabinetry (warm oak/wood-grain lower "
+        "laminate cabinets paired with matte cream/sage/white upper cabinets), sleek matte-black or brushed-steel pulls, refined dark "
+        "granite or light quartz-look countertop, modern glossy subway or subtle geometric ceramic backsplash tiles, warm under-cabinet "
+        "LED strip lighting plus modern ceiling fixture, organized glass-jar spice rack and neat wall storage. Keep exact kitchen walls, "
+        "window, door, ceiling, sink, stove/hob position, and camera perspective unchanged — NO false ceiling, NO cove soffit"
+    ),
+    "premium": (
+        "Premium Modular Kitchen Transformation (Rs. 1,00,000 level): unmistakable high-end look with HANDLELESS matte acrylic or "
+        "fluted-front modular cabinetry (rich deep navy/charcoal/taupe or warm walnut lower cabinets paired with crisp satin-ivory uppers "
+        "and framed fluted-glass display upper cabinet doors where uppers exist), gleaming VEINED WHITE QUARTZ countertop, full-height "
+        "designer marble-look or herringbone glossy backsplash, brushed-brass or matte-black premium faucet and hardware, layered warm "
+        "under-cabinet LED task lighting + refined pendant or flush architectural fixture on the existing ceiling point, neatly styled "
+        "wooden cutting boards, ceramic canisters, and herb pot. Keep exact kitchen walls, window, door, ceiling height, sink, stove/hob "
+        "position, and camera perspective unchanged — strictly NO false ceiling, NO cove soffit, NO wall extensions"
+    ),
+}
+
+
+ROOM_BUDGET_VISUAL_FINISH_GUIDES: dict[str, dict[str, str]] = {
+    "living room": {
+        "ultra_budget": "Ultra-Budget living room (Rs. 20,000): plain emulsion paint, basic fabric sofa slipcover or simple seating, compact laminate table, plain cotton curtains, warm LED batten/lamp, existing floor cleaned.",
+        "economy": "Economy living room (Rs. 60,000): washable emulsion paint with one accent wall, neat fabric sofa with cushions, engineered-wood coffee table, simple media console, ready-made curtains, woven area rug, framed prints.",
+        "mid_range": "Mid-Range living room (Rs. 1,00,000): matte emulsion walls, tailored fabric sofa with layered cushions & throw, solid-wood/metal coffee table, sleek laminate TV unit, sheer + blackout curtains, textured rug, warm pendant/floor lamp.",
+        "premium": "Premium living room: designer matte walls, refined upholstered sectional seating, marble-look or solid walnut coffee table, fluted/matte media console, floor-length tailored drapery, plush rug, layered warm lighting, curated focal art.",
+    },
+    "dining room": {
+        "ultra_budget": "Ultra-Budget dining room: plain painted walls, simple compact dining table & chairs, basic ceiling light, minimal tabletop runner, existing floor retained.",
+        "economy": "Economy dining room: fresh washable walls, 4-seater engineered-wood dining set, simple curtains, warm pendant/ceiling light, minimal wall print.",
+        "mid_range": "Mid-Range dining room: matte emulsion walls, sturdy wood/upholstered dining set, compact crockery sideboard, warm linear/dome pendant light, sheer curtains, styled centerpiece.",
+        "premium": "Premium dining room: refined matte walls, stone-top or solid hardwood dining suite, sleek sideboard/crockery unit, sculptural brass/glass pendant light, tailored drapery, curated ceramic centerpiece.",
+    },
+    "study room": {
+        "ultra_budget": "Ultra-Budget study room: plain emulsion walls, compact engineered-wood desk, basic mesh chair, simple wall shelf, warm LED desk lamp.",
+        "economy": "Economy study room: fresh washable walls, laminate desk with drawer, ergonomic mid-back chair, compact open bookcase, tidy desk lamp and pinboard.",
+        "mid_range": "Mid-Range study room: matte walls, spacious modular desk with tidy cable management, high-back ergonomic chair, sleek bookcase/shelving, warm task + ceiling light, minimal art.",
+        "premium": "Premium study room: refined matte walls, rich walnut/wood-grain desk & credenza, flagship ergonomic chair, closed + open shelving unit, layered warm task & accent lighting, curated decor.",
+    },
+    "office": {
+        "ultra_budget": "Ultra-Budget office: clean plain walls, simple rectangular work desk, basic mesh task chair, wall shelf organizer, neutral LED task light.",
+        "economy": "Economy office: washable neutral walls, modular desk with drawer pedestal, ergonomic mid-back chair, compact filing cabinet, clean window blinds, desk lamp.",
+        "mid_range": "Mid-Range office: refined matte walls, wide executive laminate desk, ergonomic high-back chair, closed filing/storage cabinet, layered warm task + overhead lighting, minimalist framed art.",
+        "premium": "Premium office: designer matte walls, rich wood/veneer executive desk & credenza, flagship ergonomic chair, sleek modular cabinetry, architectural pendant + warm task lamp, curated accessories.",
+    },
+    "bathroom": {
+        "ultra_budget": "Ultra-Budget bathroom: freshly cleaned/regrouted existing tiles, plain white wall refresh, simple mirror and stainless accessory shelf, basic warm LED bulb.",
+        "economy": "Economy bathroom: clean ceramic wall/floor tile refresh, moisture-resistant laminate vanity cabinet, framed mirror, brushed-steel fittings, warm mirror light.",
+        "mid_range": "Mid-Range bathroom: modern large-format matte ceramic tiles, floating laminate vanity with ceramic basin, backlit LED mirror, matte-black/chrome modern fittings.",
+        "premium": "Premium bathroom: spa-inspired veined marble-look tiles, fluted wood/stone-top floating vanity, backlit framed mirror, brushed-brass/matte-black fixtures, warm layered moisture-rated lighting.",
+    },
+}
+
+
+def _resolve_visual_budget_band(budget_inr: Optional[float], effective_tier: Optional[str]) -> str:
+    """Map user INR budget strictly into 3 unmistakable visual richness bands: basic_20k < mid_60k < premium_100k.
+
+    Prevents ₹20,000 rooms from inheriting ₹60k/₹1L designer cues (accent walls, pendants, glossy laminates, rugs, gallery art).
+    """
+    if budget_inr is not None:
+        if budget_inr <= 35_000:
+            return "basic_20k"
+        if budget_inr < 85_000:
+            return "mid_60k"
+        return "premium_100k"
+    if effective_tier == "ultra_budget":
+        return "basic_20k"
+    if effective_tier == "economy":
+        return "mid_60k"
+    return "premium_100k"
+
+
+# Stark, unmistakably separated real-world Indian-home visuals for ALL 7 room types.
+# Keyed by visual band so ₹20k < ₹60k < ₹1L is obvious at a single glance on EVERY room type!
+STRICT_BUDGET_ROOM_VISUALS: dict[str, dict[str, str]] = {
+    "bedroom": {
+        "basic_20k": (
+            "REAL Rs. 20,000 INDIAN BUDGET BEDROOM REFRESH (very basic, humble, rental-grade — NOT a showroom!): "
+            "plain flat off-white or pale cream distemper paint on ALL walls (NO dark accent wall), retain existing bare floor wiped clean (NO plush rug), "
+            "basic exposed white LED tube light/batten on ceiling or simple bulb holder (NO pendant light, NO bedside designer lamp), "
+            "simple thin steel-frame cot or basic low-cost particle-board bed with plain solid/printed cotton bedsheet and ordinary pillow (NO upholstered luxury headboard), "
+            "keep existing or plain basic steel/matte wood almirah/wardrobe, thin plain cotton curtain on simple rod, completely bare uncluttered walls (NO framed art gallery, NO decorative pillows or staging)"
+        ),
+        "mid_60k": (
+            "Rs. 60,000 MID-RANGE INDIAN BEDROOM MAKEOVER (noticeably nicer than Rs. 20k, clean and practical): "
+            "fresh washable matte emulsion paint with one soft muted accent wall, neat engineered-wood or laminate bed frame with simple headboard and coordinated cotton bedding + 2 cushions, "
+            "clean matte-laminate hinged wardrobe, ready-made plain cotton/linen curtains, simple ceiling LED flush panel + 1 modest table lamp, "
+            "compact flatwoven cotton rug over existing floor, 1-2 simple framed prints"
+        ),
+        "premium_100k": (
+            "Rs. 1,00,000+ PREMIUM INDIAN BEDROOM TRANSFORMATION (unmistakably richer than Rs. 60k, refined — NO false ceiling): "
+            "rich designer matte emulsion walls with tasteful contrast wall finish, tailored UPHOLSTERED fabric or rich walnut wood bed with layered premium linen bedding, throw blanket, and plump cushions, "
+            "sleek full-height matte-laminate or wood-grain modern wardrobe with brushed metal handles, floor-length tailored sheer + blackout double drapery, "
+            "layered warm lighting (refined pendant or wall sconces + bedside lamps on existing points), textured plush area rug, curated focal framed art and neat ceramic bedside styling"
+        ),
+    },
+    "kitchen": {
+        "basic_20k": (
+            "REAL Rs. 20,000 INDIAN BUDGET KITCHEN REFRESH (very basic, economical — NOT a modular showroom!): "
+            "plain white/cream ordinary painted walls, simple repainted or plain flat budget laminate base cabinet doors with basic steel bar handles (NO glossy acrylic, NO upper modular cabinet wall redesign), "
+            "existing dark/basic granite countertop kept cleaned neatly, simple plain white square ceramic backsplash tiles, basic exposed white LED tubelight/batten on ceiling, "
+            "simple open stainless-steel wall dish rack and everyday jars, ordinary cleaned floor — ZERO luxury staging, ZERO under-cabinet LED strips, ZERO designer pendant"
+        ),
+        "mid_60k": (
+            "Rs. 60,000 MID-RANGE INDIAN KITCHEN MAKEOVER (noticeably better than Rs. 20k): "
+            "upgraded two-tone matte laminate modular cabinet shutters (warm light wood-grain lower cabinets paired with matte cream/off-white upper cabinets) with clean matte-black or brushed-steel handles, "
+            "polished dark granite or clean light stone-look countertop, modern glossy rectangular subway backsplash tiles, clean LED ceiling flush panel + modest under-cabinet task strip light, "
+            "neat spice jars and practical countertop organizer, cleaned/refreshed tiled floor"
+        ),
+        "premium_100k": (
+            "Rs. 1,00,000+ PREMIUM INDIAN MODULAR KITCHEN (unmistakably richer than Rs. 60k — NO false ceiling): "
+            "sleek HANDLELESS matte acrylic or fluted-front modular cabinetry (rich deep navy/charcoal/walnut lower cabinets with crisp satin-ivory uppers and framed fluted-glass display shutter where uppers exist), "
+            "gleaming VEINED WHITE QUARTZ countertop, full-height glossy herringbone or marble-look backsplash, brushed-brass or matte-black modern faucet, "
+            "layered warm under-cabinet LED task strips + refined architectural ceiling fixture, curated wooden boards, ceramic canisters, and herb pot"
+        ),
+    },
+    "living room": {
+        "basic_20k": (
+            "REAL Rs. 20,000 INDIAN BUDGET LIVING ROOM REFRESH (humble, basic, rental-grade — NOT a showroom!): "
+            "plain flat off-white/cream distemper paint on ALL walls (NO dark charcoal accent wall), existing bare floor kept clean (NO plush rug), "
+            "basic exposed white LED tubelight/batten (NO pendant or track light), existing or simple plain budget fabric sofa/slipcover with 1-2 plain cushions (NO designer sectional), "
+            "simple basic wooden/metal center table, thin plain cotton curtains, bare walls (NO gallery wall, NO luxury throw blankets, NO potted showroom trees)"
+        ),
+        "mid_60k": (
+            "Rs. 60,000 MID-RANGE INDIAN LIVING ROOM MAKEOVER (noticeably nicer than Rs. 20k): "
+            "fresh washable matte emulsion paint with one muted accent wall, neat coordinated fabric sofas with matching cushions and light cotton throw, "
+            "clean engineered-wood coffee table with matte-black metal legs, ready-made linen/cotton curtains, modest flatwoven area rug, "
+            "clean flush ceiling LED + 1 simple floor/table lamp, 1-2 tasteful framed prints"
+        ),
+        "premium_100k": (
+            "Rs. 1,00,000+ PREMIUM INDIAN LIVING ROOM TRANSFORMATION (unmistakably richer than Rs. 60k — NO false ceiling): "
+            "designer smooth matte walls with refined contrast tone, plush tailored upholstered sofas with layered textured cushions and knit throw, "
+            "solid walnut or marble-look coffee table, sleek fluted/matte media console (where present), floor-length tailored sheer + blackout double drapery, "
+            "large plush textured area rug, layered warm pendant/floor lighting on existing points, curated focal artwork and refined indoor planter"
+        ),
+    },
+    "dining room": {
+        "basic_20k": (
+            "REAL Rs. 20,000 INDIAN BUDGET DINING ROOM REFRESH (simple, basic — NOT a cafe/showroom!): "
+            "plain off-white/cream distemper paint on ALL walls (NO accent wall), bare cleaned existing floor, simple exposed LED tubelight/batten (NO designer pendant cluster), "
+            "plain basic wooden or metal-frame dining table and ordinary simple chairs, bare tabletop or simple cotton runner, thin plain curtain if window exists, bare uncluttered walls"
+        ),
+        "mid_60k": (
+            "Rs. 60,000 MID-RANGE INDIAN DINING ROOM MAKEOVER (noticeably better than Rs. 20k): "
+            "fresh washable matte paint with soft warm tone, sturdy engineered-wood/laminate dining table with neat cushioned chairs, simple practical dome pendant light over table, "
+            "ready-made neutral curtains if window exists, modest centerpiece tray, 1-2 simple framed prints"
+        ),
+        "premium_100k": (
+            "Rs. 1,00,000+ PREMIUM INDIAN DINING ROOM TRANSFORMATION (unmistakably richer than Rs. 60k — NO false ceiling): "
+            "refined designer matte walls, rich solid-wood or veined stone-top dining suite with tailored upholstered chairs, sculptural brass/matte-black linear or dome pendant light, "
+            "floor-length tailored double drapery (if windows exist), curated ceramic vase centerpiece, polished flooring refresh and gallery-quality framed art"
+        ),
+    },
+    "study room": {
+        "basic_20k": (
+            "REAL Rs. 20,000 INDIAN BUDGET STUDY ROOM REFRESH (simple, plain, practical — NOT a Pinterest office!): "
+            "plain off-white/cream distemper paint on ALL walls (NO dark accent wall), bare existing floor (NO plush geometric rug), "
+            "ordinary white LED tubelight/batten + basic inexpensive plastic/metal table lamp (NO track lighting), simple flat rectangular wooden/metal desk, "
+            "ordinary mesh or plastic/wood chair, basic plain open wall shelves with neatly stacked everyday books, bare uncluttered walls"
+        ),
+        "mid_60k": (
+            "Rs. 60,000 MID-RANGE INDIAN STUDY ROOM MAKEOVER (noticeably nicer than Rs. 20k): "
+            "fresh washable matte neutral paint with subtle muted accent wall, clean laminate desk with storage drawer, comfortable mid-back ergonomic mesh chair, "
+            "tidy uniform painted/laminate bookshelves, practical ceiling LED flush light + clean matte metal desk lamp, simple window blind/curtain, modest flatwoven rug"
+        ),
+        "premium_100k": (
+            "Rs. 1,00,000+ PREMIUM INDIAN STUDY ROOM TRANSFORMATION (unmistakably richer than Rs. 60k — NO false ceiling): "
+            "designer matte walls, rich walnut or premium matte modular desk with sleek cable management and drawers, high-back ergonomic executive chair, "
+            "refined full-height walnut/matte-lacquer bookcase styling with subtle warm shelf lighting, layered architectural track/pendant + articulated designer task lamp, "
+            "tailored blinds, plush textured rug, and curated framed prints"
+        ),
+    },
+    "office": {
+        "basic_20k": (
+            "REAL Rs. 20,000 INDIAN BUDGET OFFICE REFRESH (simple, utilitarian): "
+            "plain white/cream distemper walls, existing bare floor, white LED tubelight/batten, simple rectangular laminate/steel work desk, basic mesh task chair, ordinary plain shelf organizer, bare walls"
+        ),
+        "mid_60k": (
+            "Rs. 60,000 MID-RANGE INDIAN OFFICE MAKEOVER (noticeably better than Rs. 20k): "
+            "fresh washable matte walls, neat modular desk with drawer pedestal, mid-back ergonomic chair, tidy laminate storage cabinet, simple clean blinds, flush LED + practical desk lamp, 1 simple print"
+        ),
+        "premium_100k": (
+            "Rs. 1,00,000+ PREMIUM INDIAN OFFICE TRANSFORMATION (unmistakably richer than Rs. 60k — NO false ceiling): "
+            "refined matte walls, rich wood-veneer executive desk and credenza, flagship high-back ergonomic chair, sleek closed modular cabinetry, layered warm task + pendant lighting, tailored blinds, textured rug, curated art"
+        ),
+    },
+    "bathroom": {
+        "basic_20k": (
+            "REAL Rs. 20,000 INDIAN BUDGET BATHROOM REFRESH (humble, basic): "
+            "existing square ceramic wall/floor tiles scrubbed and freshly regrouted, plain white ordinary ceiling/upper-wall paint refresh, simple frameless rectangular mirror, basic stainless-steel corner shelf, plain white bulb/batten light, simple standard taps"
+        ),
+        "mid_60k": (
+            "Rs. 60,000 MID-RANGE INDIAN BATHROOM MAKEOVER (noticeably nicer than Rs. 20k): "
+            "clean modern matte ceramic tiles, compact moisture-resistant laminate floating vanity with white ceramic basin, neat framed mirror with warm LED mirror light, clean brushed-steel/chrome fittings"
+        ),
+        "premium_100k": (
+            "Rs. 1,00,000+ PREMIUM INDIAN BATHROOM TRANSFORMATION (unmistakably richer than Rs. 60k — NO false ceiling): "
+            "spa-inspired large-format veined marble-look tiles, fluted walnut/stone-top floating vanity, backlit framed designer mirror, brushed-brass or matte-black modern faucet and shower fittings, warm layered moisture-rated lighting"
+        ),
+    },
+}
+
+
+def _resolve_budget_visual_guide(tier: str, room_type: str, budget_inr: Optional[float] = None) -> str:
+    band = _resolve_visual_budget_band(budget_inr, tier)
+    canon = _resolve_room_lock(room_type)["canonical"]
+    room_key = canon if canon in STRICT_BUDGET_ROOM_VISUALS else "bedroom"
+    return STRICT_BUDGET_ROOM_VISUALS[room_key][band]
+
+
+def _resolve_budget_style_cue(design_style: str, budget_band: str, canon: str) -> str:
+    """Gate STYLE_VISUAL_GUIDES strictly by budget so ₹20k never inherits luxury designer words."""
+    style_key = design_style.strip().lower()
+    if budget_band == "basic_20k":
+        return (
+            f"Subtle budget-friendly {design_style} colour hint ONLY for this {canon} "
+            "(plain light neutral paint, simple straight ordinary shapes, NO accent wall, NO designer lighting, NO luxury materials, NO staged showroom look)"
+        )
+    if budget_band == "mid_60k":
+        return (
+            f"Practical mid-range {design_style} feel for this {canon} "
+            "(clean coordinated neutral tones, modest matte laminate/wood-grain textures, simple practical lighting and cotton/linen fabrics — NO luxury brass, NO fluted designer panels, NO expensive marble)"
+        )
+    style_guide = STYLE_VISUAL_GUIDES.get(style_key)
+    if style_guide:
+        return f"Full {design_style} visual direction applied richly to this {canon}: {style_guide}"
+    return (
+        f"Full {design_style} visual direction applied richly to this {canon}: distinctive "
+        f"{design_style} upgraded finishes, refined {canon}-appropriate furniture, layered warm lighting, and polished styling"
+    )
+
+
+def _format_structural_elements(label: str, elements: List[DetectedElement], max_items: int = 4) -> Optional[str]:
+    """Summarize visible architectural elements and optional positions/shapes without inventing details."""
+    snippets: List[str] = []
+    for el in elements[:max_items]:
+        if not el or not el.name:
+            continue
+        details: List[str] = []
+        if el.position:
+            details.append(f"at {el.position}")
+        if el.shape:
+            details.append(f"shape: {el.shape}")
+        if el.approx_size_note:
+            details.append(f"size: {el.approx_size_note}")
+        if el.bounds_norm is not None:
+            b = el.bounds_norm
+            details.append(f"region [{b.x_min:.2f},{b.y_min:.2f}-{b.x_max:.2f},{b.y_max:.2f}]")
+        if el.confidence and el.confidence.lower() in ("low", "uncertain"):
+            details.append("partially visible/uncertain")
+        desc = f"{el.name} ({', '.join(details)})" if details else el.name
+        snippets.append(desc)
+    if not snippets:
+        return None
+    return f"{label}: {'; '.join(snippets)}"
+
+
+def _build_structural_preservation_block(
+    room_analysis: Optional[RoomAnalysisResult],
+    allowed_removals: Optional[List[str]] = None,
+) -> str:
+    """Build explicit architectural lock instructions grounded in the internal preservation map."""
+    base_lock = (
+        "IMMUTABLE ARCHITECTURAL SHELL (treat the uploaded photo as the exact architectural reference): "
+        "preserve every visible wall and wall boundary, door count/location/shape/dimensions, window count/location/shape/dimensions, "
+        "wall mirrors (NEVER convert mirrors into windows!), interior glass panels, built-in shelving/bookcases, fixed appliances, "
+        "ceiling architecture, fixed columns/beams/niches, floor boundaries, room proportions, and exact camera viewpoint/perspective/composition. "
+        "Change ONLY movable furniture, surface finishes, wall paint colours, lighting fixtures on existing points, curtains, rugs, and decor. "
+        "Do NOT add false ceilings, new cove ceilings, wall extensions, hallucinated windows or doors, altered openings, or unrequested partitions."
+    )
+    if room_analysis is None:
+        return base_lock
+
+    pmap = build_preservation_map(room_analysis, allowed_removals=allowed_removals)
+    map_block = format_preservation_map_prompt(pmap)
+    if not map_block:
+        return base_lock
+    return (
+        f"{base_lock} {map_block} "
+        "Do NOT let any furniture or decor recommendation move, cover, remove, merge, or reshape these protected elements."
+    )
+
+
+def _build_furniture_preservation_block(
+    room_analysis: Optional[RoomAnalysisResult],
+    allowed_removals: Optional[List[str]] = None,
+    budget_band: str = "mid_60k",
+) -> Optional[str]:
+    """Lock the exact individual count & approximate position of visible movable furniture."""
+    if room_analysis is None or not room_analysis.furniture:
+        return None
+
+    counts = room_analysis.furniture_counts or compute_furniture_counts(room_analysis)
+    allowed_norm = {a.strip().lower() for a in (allowed_removals or []) if a and a.strip()}
+    count_parts = [f"{cnt} {ftype}(s)" for ftype, cnt in sorted(counts.items())]
+
+    item_lines: List[str] = []
+    for idx, el in enumerate(room_analysis.furniture[:10], start=1):
+        label = el.element_id or f"item_{idx}"
+        desc_parts: List[str] = []
+        if el.position:
+            desc_parts.append(f"at {el.position}")
+        if el.approx_size_note:
+            desc_parts.append(f"scale: {el.approx_size_note}")
+        if el.bounds_norm is not None:
+            b = el.bounds_norm
+            desc_parts.append(f"region [{b.x_min:.2f},{b.y_min:.2f}-{b.x_max:.2f},{b.y_max:.2f}]")
+        if el.confidence and el.confidence.lower() in ("low", "uncertain"):
+            desc_parts.append("partially visible")
+        meta = f" ({', '.join(desc_parts)})" if desc_parts else ""
+        item_lines.append(f"{label}: {el.name}{meta}")
+
+    removal_clause = (
+        f" ONLY these explicitly approved removals are allowed: {', '.join(sorted(allowed_norm))}."
+        if allowed_norm
+        else " NO furniture removals, merges, or consolidations are approved."
+    )
+    if budget_band == "basic_20k":
+        refresh_clause = (
+            "Keep each item as its simple existing/basic low-cost frame wiped clean with plain cotton sheet/cover — "
+            "DO NOT replace with expensive upholstered, modular, or glossy designer furniture, "
+        )
+    elif budget_band == "mid_60k":
+        refresh_clause = (
+            "Refresh each item to clean, practical mid-range laminate/fabric Indian-apartment quality (noticeably better than Rs. 20k, NOT luxury), "
+        )
+    else:
+        refresh_clause = (
+            "Upgrade each item to unmistakably richer premium wood/upholstered/modular quality matching Rs. 1,00,000+ budget, "
+        )
+    return (
+        f"FURNITURE COUNT & POSITION LOCK: Original photo contains {', '.join(count_parts)}. "
+        f"Keep EVERY individual item in its approximate original spot — {'; '.join(item_lines)}. "
+        f"{refresh_clause}"
+        "and do NOT merge two beds into one, do NOT drop a second wardrobe, do NOT duplicate items, and do NOT relocate furniture."
+        f"{removal_clause}"
+    )
+
+
+def _strength_edit_instruction(strength: float, design_style: str, room_type: str, budget_band: str = "mid_60k") -> str:
+    """Translate prompt-level restyling preference into a strict, room-locked, budget-honest edit instruction.
+
+    NOTE: Cloudflare FLUX.2 [klein] 4B has no native denoising strength parameter;
+    this affects prompt phrasing ONLY.
+    """
     lock = _resolve_room_lock(room_type)
     canon = lock["canonical"]
+    if budget_band == "basic_20k":
+        return (
+            f"Perform a VERY SIMPLE, low-cost Rs. 20,000 budget refresh of this EXACT uploaded {canon} photograph "
+            f"(subtle {design_style} colour mood only): it MUST remain {lock['keep']}. "
+            "Make ONLY minimal affordable updates — fresh plain distemper paint, basic cotton sheets/curtains, simple LED tubelight/batten, "
+            "cleaned existing floor. It must look like a real ordinary Indian rental refresh, NOT a designer renovation."
+        )
     if strength <= 0.35:
         return (
             f"Perform a subtle refresh of this EXACT uploaded {canon} photograph in {design_style} style: "
-            f"it MUST remain {lock['keep']}. Keep existing layout and main units in place, and gently update "
-            f"{lock['replace']}."
+            f"it MUST remain {lock['keep']}. Keep existing layout, architecture, and main units in place, "
+            f"and gently update {lock['replace']}."
         )
     if strength <= 0.70:
         return (
-            f"Redesign and restyle this EXACT uploaded {canon} photograph into a noticeably different "
-            f"{design_style} {canon}: it MUST remain {lock['keep']}. Do NOT change the room type. "
-            f"Keep the exact architectural shell, layout, doors, windows, and camera angle, and visibly "
-            f"REPLACE {lock['replace']}."
+            f"Redesign and restyle the interior finishes and movable furnishings of this EXACT uploaded {canon} photograph "
+            f"into {design_style} style: it MUST remain {lock['keep']}. Do NOT alter room geometry, camera angle, walls, doors, "
+            f"windows, or ceiling. Visibly update {lock['replace']}."
         )
     return (
-        f"Completely renovate this EXACT uploaded {canon} photograph into a bold, visibly transformed "
-        f"{design_style} {canon}: it MUST remain {lock['keep']}. NEVER turn this {canon} into a different "
-        f"room type. Keep the exact bare architectural shell, wall positions, ceiling height, door frame, "
-        f"window openings, fixture layout, and camera perspective, and FULLY REPLACE {lock['replace']}."
+        f"Transform the movable furniture, wall colours, lighting fixtures, textiles, and decor of this EXACT uploaded {canon} "
+        f"photograph into a cohesive {design_style} {canon}: it MUST remain {lock['keep']}. NEVER turn this {canon} into a "
+        f"different room type and NEVER move walls, doors, windows, ceiling height, or camera perspective. "
+        f"Replace ONLY {lock['replace']}."
     )
 
 
 def build_redesign_prompt(payload: ImageGenerationRequest) -> str:
-    """Compose a room-locked, budget-aware redesign prompt for Cloudflare FLUX.2 [klein].
+    """Compose a room-locked, budget-honest redesign prompt for Cloudflare FLUX.2 [klein].
 
-    Enforces strict room-type preservation (e.g. a kitchen stays a kitchen, a bedroom stays
-    a bedroom, a living room stays a living room) while directing visible style, finish, and
-    budget-tier transformations on the exact uploaded room space.
+    Enforces strict visual budget progression (₹20k < ₹60k < ₹1L) across every room type
+    by gating style cues, furniture upgrade phrasing, closing realism instructions, and negatives.
     """
     lock = _resolve_room_lock(payload.room_type)
     canon = lock["canonical"]
-
-    parts: List[str] = [
-        _strength_edit_instruction(payload.strength, payload.design_style, payload.room_type),
-    ]
-
-    style_key = payload.design_style.strip().lower()
-    style_guide = STYLE_VISUAL_GUIDES.get(style_key)
-    if style_guide:
-        parts.append(f"{payload.design_style} visual direction applied strictly to this {canon}: {style_guide}.")
-    else:
-        parts.append(
-            f"{payload.design_style} visual direction applied strictly to this {canon}: distinctive "
-            f"{payload.design_style} wall finishes, {canon}-appropriate silhouettes, lighting fixtures, and cohesive styling."
-        )
 
     effective_tier: Optional[str] = None
     if payload.budget_evaluation is not None:
         effective_tier = payload.budget_evaluation.budget_tier
     elif payload.budget_inr is not None:
         area = payload.dimensions.floor_area_sqft if payload.dimensions else 120.0
-        effective_tier = determine_budget_tier(payload.budget_inr, area)
+        effective_tier = determine_budget_tier(payload.budget_inr, area, room_type=payload.room_type)
+    budget_band = _resolve_visual_budget_band(payload.budget_inr, effective_tier)
+
+    parts: List[str] = [
+        _strength_edit_instruction(payload.strength, payload.design_style, payload.room_type, budget_band=budget_band),
+        _build_structural_preservation_block(payload.room_analysis, payload.allowed_removals),
+    ]
+    furniture_lock = _build_furniture_preservation_block(
+        payload.room_analysis,
+        payload.allowed_removals,
+        budget_band=budget_band,
+    )
+    if furniture_lock:
+        parts.append(furniture_lock)
+
+    parts.append(f"{_resolve_budget_style_cue(payload.design_style, budget_band, canon)}.")
 
     if payload.dimensions:
         parts.append(f"Room dimensions: {payload.dimensions.format_summary()}.")
     if payload.budget_inr is not None and effective_tier is not None:
-        parts.append(f"Budget constraint: Rs. {payload.budget_inr:,.0f} INR ({BUDGET_VISUAL_FINISH_GUIDES[effective_tier]}).")
+        parts.append(
+            f"Budget constraint: Rs. {payload.budget_inr:,.0f} INR ({_resolve_budget_visual_guide(effective_tier, payload.room_type, payload.budget_inr)})."
+        )
     elif payload.budget_inr is not None or payload.budget_evaluation is not None or payload.dimensions is not None:
         budget_constraints = build_budget_prompt_constraints(
             budget_inr=payload.budget_inr,
@@ -287,22 +672,109 @@ def build_redesign_prompt(payload: ImageGenerationRequest) -> str:
     if payload.custom_prompt:
         parts.append(f"Specific user request: {payload.custom_prompt.strip()}")
 
-    parts.append(
-        f"CRITICAL: Keep this photo unmistakably a {canon} (same room function, same camera angle, same walls/windows/doors). "
-        f"Do NOT leave the old wall colour or old finishes unchanged; it must look like a real post-renovation photograph "
-        f"of the exact same {canon}."
-    )
+    if budget_band == "basic_20k":
+        parts.append(
+            f"CRITICAL BUDGET HONESTY: Keep this photo unmistakably the EXACT same {canon} (same camera angle, walls, windows, doors) "
+            "after a real, humble Rs. 20,000 Indian budget refresh — plain flat walls, simple ordinary lighting, basic affordable furniture, "
+            "bare cleaned existing floor, NO designer staging, NO luxury finish."
+        )
+    elif budget_band == "mid_60k":
+        parts.append(
+            f"CRITICAL: Keep this photo unmistakably the EXACT same {canon} (same camera angle, walls, windows, doors). "
+            "Make it look like a clean, practical Rs. 60,000 mid-range Indian apartment makeover — noticeably better than a Rs. 20,000 refresh, "
+            "without looking like a luxury showroom."
+        )
+    else:
+        parts.append(
+            f"CRITICAL: Keep this photo unmistakably the EXACT same {canon} (same camera angle, walls, windows, doors). "
+            "Make it look like an unmistakable, refined Rs. 1,00,000+ post-renovation photograph — clearly richer in materials, "
+            "furniture, modular finishes, and layered lighting than a Rs. 60,000 makeover."
+        )
 
-    neg_parts = [lock["forbidden"]]
+    neg_parts = [
+        lock["forbidden"],
+        "false ceiling",
+        "added cove ceiling",
+        "moved doors or windows",
+        "mirror turned into window",
+        "glass panel turned into window",
+        "door turned into refrigerator",
+        "hallucinated windows",
+        "removed built-in shelves",
+        "changed camera angle",
+        "wall partitions",
+        "new architectural openings",
+        "merged beds",
+        "merged wardrobes",
+        "missing wardrobe",
+        "duplicated furniture",
+    ]
     if payload.negative_prompt:
         neg_parts.append(payload.negative_prompt.strip())
-    if effective_tier in ("ultra_budget", "economy"):
-        neg_parts.append("luxury Italian marble, crystal chandelier, ornate false ceiling, expensive designer furniture")
+    if budget_band == "basic_20k":
+        neg_parts.append(
+            "accent wall, dark charcoal wall, pendant light, track lighting, recessed spotlights, "
+            "upholstered luxury headboard, glossy acrylic modular cabinets, fluted panels, quartz countertop, "
+            "herringbone backsplash, plush geometric rug, framed gallery wall, curated decor staging, "
+            "brass trim, velvet furniture, showroom interior, magazine photoshoot, luxury Italian marble, crystal chandelier"
+        )
+    elif budget_band == "mid_60k":
+        neg_parts.append(
+            "luxury Italian marble, crystal chandelier, fluted glass cabinets, brass trim, "
+            "bespoke velvet sofa, sculptural designer pendant, luxury showroom staging"
+        )
     if neg_parts:
         parts.append(f"Avoid: {', '.join(neg_parts)}.")
 
-    parts.append("Photorealistic natural balanced lighting, crisp realistic textures, ordinary Indian home proportions.")
+    if budget_band == "basic_20k":
+        parts.append("Candid ordinary smartphone-style interior photo, flat everyday Indian home lighting, realistic budget materials.")
+    elif budget_band == "mid_60k":
+        parts.append("Natural balanced everyday interior photograph, crisp realistic mid-range laminate and cotton textures, ordinary Indian home proportions.")
+    else:
+        parts.append("High-clarity photorealistic interior renovation photograph, rich warm layered lighting, crisp premium textures, ordinary Indian home proportions.")
     return " ".join(parts)
+
+
+def compute_output_dimensions(
+    source_w: int,
+    source_h: int,
+    max_dim: int = 1024,
+    min_dim: int = 256,
+) -> Tuple[int, int]:
+    """Compute Cloudflare FLUX.2 output dimensions preserving source aspect ratio.
+
+    - Reads source dimensions and matches aspect ratio instead of forcing square 768x768.
+    - Rounds both width and height to multiples of 64 within [min_dim, max_dim].
+    - Never blindly upscales small images beyond their original size (clamped to min_dim floor).
+    - Chooses the valid multiple-of-64 pair minimizing aspect-ratio distortion.
+    """
+    if source_w <= 0 or source_h <= 0:
+        return (768, 768)
+
+    orig_ar = source_w / source_h
+    longest = max(source_w, source_h)
+    target_long = min(max_dim, max(min_dim, longest))
+    scale = target_long / longest
+    ideal_w = max(min_dim, min(max_dim, source_w * scale))
+    ideal_h = max(min_dim, min(max_dim, source_h * scale))
+
+    def _candidates(val: float) -> List[int]:
+        lo = max(min_dim, min(max_dim, (int(val) // 64) * 64))
+        hi = max(min_dim, min(max_dim, lo + 64))
+        return list(dict.fromkeys([lo, hi]))
+
+    best_pair: Optional[Tuple[int, int]] = None
+    best_cost = float("inf")
+    for w in _candidates(ideal_w):
+        for h in _candidates(ideal_h):
+            cand_ar = w / h
+            ar_err = abs(cand_ar - orig_ar) / max(orig_ar, 1e-6)
+            size_err = (abs(w - ideal_w) + abs(h - ideal_h)) / max(target_long, 1.0)
+            cost = ar_err * 10.0 + size_err
+            if cost < best_cost:
+                best_cost = cost
+                best_pair = (w, h)
+    return best_pair if best_pair is not None else (_round_dim_to_64(int(ideal_w)), _round_dim_to_64(int(ideal_h)))
 
 
 def prepare_cloudflare_input_image(source_image_path: Path) -> Tuple[bytes, str, str, int, int]:
@@ -323,6 +795,12 @@ def prepare_cloudflare_input_image(source_image_path: Path) -> Tuple[bytes, str,
         buf = io.BytesIO()
         rgb.save(buf, format="PNG")
         return buf.getvalue(), "input_image_0.png", "image/png", new_w, new_h
+
+
+def get_image_dimensions(image_path: Path) -> Tuple[int, int]:
+    """Read (width, height) of an image file without modifying it."""
+    with Image.open(image_path) as img:
+        return img.size
 
 
 def _round_dim_to_64(value: int, low: int = 256, high: int = 1024) -> int:
@@ -481,8 +959,15 @@ class ImageGenerationService:
             )
 
         input_bytes, input_name, input_mime, _, _ = prepare_cloudflare_input_image(source_image_path)
-        width = _round_dim_to_64(settings.cloudflare_output_width)
-        height = _round_dim_to_64(settings.cloudflare_output_height)
+        src_w, src_h = get_image_dimensions(source_image_path)
+        width, height = compute_output_dimensions(src_w, src_h, max_dim=1024, min_dim=256)
+        logger.info(
+            "Cloudflare FLUX.2 dimensions matched to source aspect ratio: source=%dx%d output=%dx%d",
+            src_w,
+            src_h,
+            width,
+            height,
+        )
 
         url = f"{settings.cloudflare_api_base_url}/accounts/{settings.cloudflare_account_id}/ai/run/{model}"
         headers = {"Authorization": f"Bearer {settings.cloudflare_api_token}"}
@@ -525,20 +1010,27 @@ class ImageGenerationService:
                 safe_msg,
             )
             # Free-tier exhaustion safeguard: hard-stop immediately, NO retries, NO paid fallback.
-            if (
-                response.status_code == 429
-                or any(c in FREE_LIMIT_ERROR_CODES for c in err_codes)
-                or "neuron" in err_msg.lower()
-                and "limit" in err_msg.lower()
-            ):
+            is_daily_exhausted = (
+                any(c in FREE_LIMIT_ERROR_CODES for c in err_codes)
+                or ("neuron" in err_msg.lower() and "limit" in err_msg.lower())
+            )
+            if is_daily_exhausted:
                 raise ExternalServiceError(
                     (
-                        "Cloudflare Workers AI free daily allowance (10,000 Neurons/day) or rate limit "
-                        "has been reached. Generation stopped without switching to a paid provider. "
-                        "Try again after 00:00 UTC."
+                        "Cloudflare Workers AI free daily allowance (10,000 Neurons/day) has been reached. "
+                        "Generation stopped without switching to a paid provider. Try again after 00:00 UTC."
                     ),
                     status_code=429,
                     error_code="CLOUDFLARE_FREE_LIMIT_EXCEEDED",
+                )
+            if response.status_code == 429:
+                raise ExternalServiceError(
+                    (
+                        "Cloudflare Workers AI temporary rate limit hit (too many requests in a short window; "
+                        "your daily 10k Neuron counter may still have remaining balance). Wait 30–60 seconds and retry."
+                    ),
+                    status_code=429,
+                    error_code="CLOUDFLARE_RATE_LIMITED",
                 )
             if response.status_code == 410 or any(c in DEPRECATED_ERROR_CODES for c in err_codes):
                 raise ExternalServiceError(

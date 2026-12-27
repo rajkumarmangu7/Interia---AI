@@ -56,7 +56,9 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_vision_model: str = "qwen/qwen3.8-27b"
     groq_llm_model: str = "openai/gpt-oss-120b"
-    groq_vision_max_tokens: int = Field(default=900, ge=256, le=4096)
+    # Groq Vision free/on_demand OTPM ceiling is 1,000 tokens/min on qwen/qwen3.8-27b;
+    # keep default <= 950 so requests succeed reliably (override via env on paid tiers).
+    groq_vision_max_tokens: int = Field(default=950, ge=256, le=4096)
     groq_timeout_seconds: int = Field(default=60, ge=5, le=300)
 
     # Gemini (Source-Based Renovation Price Research with Google Search Grounding)

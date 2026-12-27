@@ -138,6 +138,11 @@ export default function BudgetBreakdownPanel({
                     (i) => i.price_source?.verification_status === 'published_online_price'
                   ).length,
               })}
+              {evaluation.verified_total_inr > 0 && (
+                <span className="block text-[10px] font-normal">
+                  {formatINR(evaluation.verified_total_inr)}
+                </span>
+              )}
             </span>
           </div>
           <div className="bg-[#F6F1E4] border border-[#C9B37D] px-3 py-2 text-[#5E4713]">
@@ -154,6 +159,11 @@ export default function BudgetBreakdownPanel({
                       i.price_source.verification_status === 'indicative_estimate'
                   ).length,
               })}
+              {evaluation.estimated_total_inr > 0 && (
+                <span className="block text-[10px] font-normal">
+                  {formatINR(evaluation.estimated_total_inr)}
+                </span>
+              )}
             </span>
           </div>
           <div
@@ -183,6 +193,160 @@ export default function BudgetBreakdownPanel({
         </div>
         {evaluation.source_validation_summary && (
           <p className="text-[11px] text-[#5B5A57]">{evaluation.source_validation_summary}</p>
+        )}
+        {evaluation.budget_tier_basis && (
+          <p className="text-[11px] text-[#5B5A57]">{evaluation.budget_tier_basis}</p>
+        )}
+
+        {/* Phase 1.1 Explicit 5-Bucket Cost Transparency Grid */}
+        <div className="bg-[#F5F4F2] border border-[#C7C5C0] p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#242423]">
+              Cost Transparency Breakdown (5 Separate Buckets)
+            </p>
+            <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 bg-[#E1E0DD] border border-[#C7C5C0] text-[#464543]">
+              Planning Estimate — Not a Quotation
+            </span>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 text-[11px]">
+            <div className="bg-[#EEF3F7] border border-[#9AB3C4] px-2.5 py-2 text-[#234357]">
+              <span className="block text-[9px] uppercase tracking-wider font-bold">
+                1. Verified Product MRPs
+              </span>
+              <span className="font-mono font-bold text-xs">
+                {formatINR(evaluation.verified_products_total_inr ?? evaluation.verified_total_inr ?? 0)}
+              </span>
+              <span className="block text-[9px] opacity-80">Published online</span>
+            </div>
+            <div className="bg-[#F6F1E4] border border-[#C9B37D] px-2.5 py-2 text-[#5E4713]">
+              <span className="block text-[9px] uppercase tracking-wider font-bold">
+                2. Indicative Labour
+              </span>
+              <span className="font-mono font-bold text-xs">
+                {formatINR(evaluation.indicative_labour_total_inr ?? 0)}
+              </span>
+              <span className="block text-[9px] opacity-80">Pre-quote estimate</span>
+            </div>
+            <div className="bg-[#F6F1E4] border border-[#C9B37D] px-2.5 py-2 text-[#5E4713]">
+              <span className="block text-[9px] uppercase tracking-wider font-bold">
+                3. Delivery &amp; Install
+              </span>
+              <span className="font-mono font-bold text-xs">
+                {formatINR(evaluation.indicative_delivery_install_total_inr ?? 0)}
+              </span>
+              <span className="block text-[9px] opacity-80">Sundries &amp; handling</span>
+            </div>
+            <div className="bg-[#EAE9E6] border border-[#C7C5C0] px-2.5 py-2 text-[#343434]">
+              <span className="block text-[9px] uppercase tracking-wider font-bold">
+                4. Unverified Expenses
+              </span>
+              <span className="font-mono font-bold text-xs">
+                {formatINR(evaluation.unverified_expenses_total_inr ?? 0)}
+              </span>
+              <span className="block text-[9px] opacity-80">Unverified/reserve</span>
+            </div>
+            <div className="bg-[#EAF1EC] border border-[#8FB299] px-2.5 py-2 text-[#1E462B] col-span-2 lg:col-span-1">
+              <span className="block text-[9px] uppercase tracking-wider font-bold">
+                5. Taxes in MRP
+              </span>
+              <span className="font-bold text-[10px] leading-tight block mt-0.5">
+                {(evaluation.verified_products_total_inr ?? evaluation.verified_total_inr ?? 0) > 0
+                  ? 'Included (no double-count)'
+                  : 'Confirm on quote'}
+              </span>
+            </div>
+          </div>
+          {(evaluation.taxes_included_note || evaluation.tax_and_delivery_note) && (
+            <p className="text-[11px] text-[#464543]">
+              {evaluation.taxes_included_note || evaluation.tax_and_delivery_note}
+            </p>
+          )}
+          {evaluation.planning_vs_quote_notice && (
+            <p className="text-[10px] text-[#5B5A57] border-t border-[#DFDDD8] pt-2">
+              {evaluation.planning_vs_quote_notice}
+            </p>
+          )}
+        </div>
+
+        {evaluation.is_budget_compliant === false && (
+          <div className="bg-[#FDF1F1] border border-[#D8A3A3] p-3.5 text-xs text-[#7F1D1D] flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold uppercase tracking-wider text-[10px]">
+                Insufficient Budget — Image Generation Blocked
+              </p>
+              <p className="mt-0.5">
+                Minimum essential cost ({formatINR(evaluation.total_estimated_cost_inr)}) exceeds
+                your budget ({formatINR(evaluation.user_budget_inr)}) by{' '}
+                <strong>{formatINR(Math.abs(evaluation.remaining_budget_inr))}</strong>. Increase
+                your budget or remove optional scope (e.g., wardrobe/flooring) before generating a
+                redesign.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Phase 1.1 Honest Phased / Basic Makeover Option when full renovation exceeds budget */}
+        {evaluation.phased_makeover_option && (
+          <div
+            className={`border p-4 space-y-3 text-xs ${
+              evaluation.phased_makeover_option.fits_budget
+                ? 'bg-[#EAF1EC] border-[#8FB299] text-[#1E462B]'
+                : 'bg-[#F6F1E4] border-[#C9B37D] text-[#5E4713]'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="font-bold uppercase tracking-wider text-[10px]">
+                  {evaluation.phased_makeover_option.fits_budget
+                    ? 'Available Phased Option — Fits Budget'
+                    : 'Phased Option Preview (Still Over Budget)'}
+                </p>
+                <h4 className="font-display text-sm font-bold text-[#242423] mt-0.5">
+                  {evaluation.phased_makeover_option.title}
+                </h4>
+              </div>
+              <div className="text-right font-mono">
+                <p className="font-bold text-sm text-[#242423]">
+                  {formatINR(evaluation.phased_makeover_option.estimated_cost_inr)}
+                </p>
+                <p className="text-[10px]">
+                  {evaluation.phased_makeover_option.fits_budget
+                    ? `${formatINR(evaluation.phased_makeover_option.remaining_budget_inr)} remaining`
+                    : `${formatINR(Math.abs(evaluation.phased_makeover_option.remaining_budget_inr))} over`}
+                </p>
+              </div>
+            </div>
+            <p className="text-[#343434]">{evaluation.phased_makeover_option.rationale}</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <div className="bg-[#F5F4F2] border border-[#CFCDC7] p-3 text-[#242423]">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#5B5A57] mb-1.5">
+                  Included in Phase 1 ({evaluation.phased_makeover_option.items?.length || 0} items)
+                </p>
+                <ul className="space-y-1 text-[11px]">
+                  {(evaluation.phased_makeover_option.items || []).map((pi, i) => (
+                    <li key={i} className="flex items-start justify-between gap-2">
+                      <span className="truncate">
+                        {pi.item}
+                        {pi.is_price_verified ? ' (MRP)' : ''}
+                      </span>
+                      <span className="font-mono shrink-0">{formatINR(pi.estimated_cost_inr)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="bg-[#F5F4F2] border border-[#CFCDC7] p-3 text-[#242423]">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#7F1D1D] mb-1.5">
+                  Excluded from Phase 1 (Deferred)
+                </p>
+                <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#464543]">
+                  {(evaluation.phased_makeover_option.excluded_items || []).map((ex, i) => (
+                    <li key={i}>{ex}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
         )}
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -502,6 +666,27 @@ export default function BudgetBreakdownPanel({
                                           {formatINR(item.estimated_cost_inr)}
                                         </dd>
                                       </div>
+                                      {(item.brand || item.dimensions || item.material_and_finish) && (
+                                        <div className="col-span-2 pt-1.5 border-t border-[#E5E3DE] space-y-1">
+                                          {item.brand && (
+                                            <p className="text-[#343434]">
+                                              <span className="text-[#706F6C]">Brand:</span> {item.brand}
+                                            </p>
+                                          )}
+                                          {item.material_and_finish && (
+                                            <p className="text-[#343434]">
+                                              <span className="text-[#706F6C]">Material / finish:</span>{' '}
+                                              {item.material_and_finish}
+                                            </p>
+                                          )}
+                                          {item.dimensions && (
+                                            <p className="text-[#343434] font-mono">
+                                              <span className="text-[#706F6C] font-sans">Size:</span>{' '}
+                                              {item.dimensions}
+                                            </p>
+                                          )}
+                                        </div>
+                                      )}
                                     </div>
                                   </dl>
                                 </div>
@@ -535,6 +720,8 @@ export default function BudgetBreakdownPanel({
                                       <dd className="font-mono text-[#242423] whitespace-nowrap">
                                         {taxDelivery > 0
                                           ? formatINR(taxDelivery)
+                                          : item.gst_included_in_mrp
+                                          ? 'MRP incl. GST'
                                           : t('budget.notSeparatelyItemized')}
                                       </dd>
                                     </div>

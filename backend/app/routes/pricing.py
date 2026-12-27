@@ -1,9 +1,12 @@
 """JWT-protected REST routes for Gemini Google Search-grounded renovation price research."""
 
+from typing import List, Optional
+
 from fastapi import APIRouter, Depends, Query, status
 from pymongo.database import Database
 
 from app.database.mongodb import get_database
+from app.models.product_model import ProductRecord
 from app.schemas.auth_schema import UserResponse
 from app.schemas.pricing_schema import (
     PriceResearchRequest,
@@ -13,6 +16,10 @@ from app.schemas.pricing_schema import (
 )
 from app.services.auth_service import get_current_user
 from app.services.gemini_pricing_service import gemini_pricing_service
+from app.services.product_catalog_service import (
+    list_catalog_products,
+    sync_products_from_pricing_research,
+)
 
 router = APIRouter(prefix="/pricing", tags=["Pricing Research"])
 
@@ -69,3 +76,44 @@ def get_stored_city_prices(
         total_records=len(records),
         records=records,
     )
+
+
+@router.get(
+    "/products",
+    response_model=List[ProductRecord],
+    status_code=status.HTTP_200_OK,
+    summary="List structured interior products from the MongoDB products catalog",
+)
+def get_catalog_products(
+    category: Optional[str] = Query(default=None),
+    item_subtype: Optional[str] = Query(default=None),
+    budget_tier: Optional[str] = Query(default=None),
+    max_price_inr: Optional[float] = Query(default=None, gt=0),
+    verified_only: bool = Query(default=False),
+    current_user: UserResponse = Depends(get_current_user),
+    db: Database = Depends(get_database),
+) -> List[ProductRecord]:
+    """Return structured product records from the dedicated MongoDB `products` collection."""
+    _ = current_user
+    return list_catalog_products(
+        db=db,
+        category=category,
+        item_subtype=item_subtype,
+        budget_tier=budget_tier,
+        max_price_inr=max_price_inr,
+        verified_only=verified_only,
+    )
+
+
+@router.post(
+    "/products/sync",
+    status_code=status.HTTP_200_OK,
+    summary="Idempotently sync verified pricing_research records into the products catalog",
+)
+def sync_catalog_products(
+    current_user: UserResponse = Depends(get_current_user),
+    db: Database = Depends(get_database),
+) -> dict:
+    """Sync verified listings from `pricing_research` into `products` (no data deleted)."""
+    _ = current_user
+    return sync_products_from_pricing_research(db)

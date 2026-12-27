@@ -3,8 +3,12 @@
 from fastapi import APIRouter, Depends, status
 from pymongo.database import Database
 
-from app.database.mongodb import get_database
-from app.schemas.analysis_schema import RoomAnalysisRequest, RoomAnalysisResponse
+from app.database.mongodb import get_database, get_uploads_collection
+from app.schemas.analysis_schema import (
+    RoomAnalysisRequest,
+    RoomAnalysisResponse,
+    evaluate_architectural_completeness,
+)
 from app.schemas.auth_schema import UserResponse
 from app.services.auth_service import get_current_user
 from app.services.design_service import get_owned_uploaded_image
@@ -34,9 +38,26 @@ def analyze_room(
         mime_type=image_doc.get("mime_type", "image/jpeg"),
         additional_context=payload.additional_context,
     )
+    # Persist detected room identity & structural analysis on the uploaded_images doc
+    # so recommendations and image generation always know the actual room without re-calling Vision.
+    try:
+        get_uploads_collection(db).update_one(
+            {"_id": image_doc["_id"], "user_id": current_user.id},
+            {
+                "$set": {
+                    "detected_room_type": analysis.room_type_canonical,
+                    "room_type_confidence": analysis.room_type_confidence,
+                    "needs_room_confirmation": analysis.needs_room_confirmation,
+                    "room_analysis": analysis.model_dump(exclude_none=True),
+                }
+            },
+        )
+    except Exception:
+        pass
     return RoomAnalysisResponse(
         image_id=payload.image_id,
         image_url=build_media_url(image_doc["relative_path"]),
         model=model_name,
         analysis=analysis,
+        architecture_check=evaluate_architectural_completeness(analysis),
     )

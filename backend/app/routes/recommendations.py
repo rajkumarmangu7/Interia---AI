@@ -4,6 +4,11 @@ from fastapi import APIRouter, Depends, status
 from pymongo.database import Database
 
 from app.database.mongodb import get_database
+from app.schemas.analysis_schema import (
+    ROOM_CONFIRMATION_CONFIDENCE_THRESHOLD,
+    RoomAnalysisResult,
+    classify_canonical_room_type,
+)
 from app.schemas.auth_schema import UserResponse
 from app.schemas.budget_schema import BudgetEstimateRequest, BudgetEvaluationResult
 from app.schemas.recommendation_schema import RecommendationRequest, RecommendationResponse
@@ -12,6 +17,10 @@ from app.services.cost_estimation_service import estimate_renovation_budget
 from app.services.design_service import get_owned_uploaded_image
 from app.services.gemini_pricing_service import gemini_pricing_service
 from app.services.groq_llm_service import groq_llm_service
+from app.services.product_catalog_service import get_verified_products_by_category
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/design", tags=["Design Recommendations"])
 
@@ -44,8 +53,29 @@ def estimate_design_budget(
                 force_retry=payload.force_retry_research,
             )
         )
+        # Prefer structured MongoDB `products` catalog records (verified_only=True) when populated
+        catalog_products = get_verified_products_by_category(db)
+        if catalog_products:
+            researched = catalog_products
+            if not live_msg:
+                total_prod = sum(len(v) for v in catalog_products.values())
+                live_status = "cached_grounded"
+                live_msg = (
+                    f"Using {total_prod} verified product(s) from the MongoDB products catalog "
+                    f"for {payload.location_city}. Unmatched items remain indicative estimates."
+                )
     elif not payload.location_city:
-        live_msg = "Enter a project city to enable automatic published-price lookup."
+        catalog_products = get_verified_products_by_category(db)
+        if catalog_products:
+            researched = catalog_products
+            total_prod = sum(len(v) for v in catalog_products.values())
+            live_status = "cached_grounded"
+            live_msg = (
+                f"Using {total_prod} verified India online catalog product(s) from MongoDB `products` "
+                "(MRP incl. GST). Enter a project city for city-specific lookup."
+            )
+        else:
+            live_msg = "Enter a project city to enable automatic published-price lookup."
 
     return estimate_renovation_budget(
         room_type=payload.room_type,
@@ -76,19 +106,45 @@ def generate_design_recommendations(
     db: Database = Depends(get_database),
 ) -> RecommendationResponse:
     """Generate structured recommendations conditioned on manual room dimensions & INR budget."""
+    effective_payload = payload
     if payload.image_id:
-        get_owned_uploaded_image(db, payload.image_id, current_user.id)
+        image_doc = get_owned_uploaded_image(db, payload.image_id, current_user.id)
+        effective_analysis = payload.room_analysis
+        if effective_analysis is None and isinstance(image_doc.get("room_analysis"), dict):
+            try:
+                effective_analysis = RoomAnalysisResult.model_validate(image_doc["room_analysis"])
+            except Exception:
+                effective_analysis = None
+        if effective_analysis is not None:
+            canon = effective_analysis.room_type_canonical
+            if canon in ("unknown", "other"):
+                canon, _ = classify_canonical_room_type(effective_analysis.room_type_estimate)
+            conf = float(effective_analysis.room_type_confidence or 0.0)
+            updates = {}
+            if payload.room_analysis is None:
+                updates["room_analysis"] = effective_analysis
+            if canon not in ("unknown", "other") and conf >= ROOM_CONFIRMATION_CONFIDENCE_THRESHOLD:
+                if (payload.room_type or "").strip().lower() != canon:
+                    logger.info(
+                        "Overriding manual room_type='%s' with Vision-detected '%s' (conf=%.2f) for recommendations.",
+                        payload.room_type,
+                        canon,
+                        conf,
+                    )
+                updates["room_type"] = canon
+            if updates:
+                effective_payload = payload.model_copy(update=updates)
 
     recommendations, model_name, budget_evaluation, resolved_budget_inr = (
         groq_llm_service.generate_recommendations(
-            payload,
+            effective_payload,
             db=db,
             user_id=current_user.id,
         )
     )
     return RecommendationResponse(
         model=model_name,
-        room_type=payload.room_type,
+        room_type=effective_payload.room_type,
         design_style=payload.design_style,
         room_area_sqft=payload.dimensions.floor_area_sqft if payload.dimensions else None,
         budget_inr=resolved_budget_inr,

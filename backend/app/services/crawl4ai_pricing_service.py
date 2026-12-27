@@ -168,9 +168,11 @@ SEED_CATALOG_SOURCES: Dict[str, List[Dict[str, str]]] = {
 SUBTYPE_REQUIRED_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "bed": ("bed frame", "queen bed", "king bed", "double bed", "single bed", "bed with", "ottoman bed", "divan", "daybed", "bed,"),
     "sofa": ("sofa", "couch", "loveseat", "sectional", "chaise", "armchair", "settee", "3-seat", "2-seat"),
+    "tv_unit": ("tv bench", "tv unit", "media unit", "tv stand", "tv cabinet"),
+    "bedside_table": ("bedside table", "nightstand", "chest of 2 drawers"),
     "desk": ("desk", "workstation", "study table", "computer table"),
     "dining_set": ("dining", "table and", "table +", "4-seat", "6-seat"),
-    "shelving": ("shelf", "shelving", "rack", "bookcase", "storage unit", "trolley"),
+    "shelving": ("shelf", "shelving", "rack", "bookcase", "storage unit", "trolley", "clothes rack", "cabinet"),
     "wardrobe": ("wardrobe", "closet", "almirah", "pax", "kleppstad", "nodeland", "brimnes", "armoire"),
     "curtain": ("curtain", "drape", "sheer", "block-out", "blackout", "blind"),
     "rug": ("rug", "carpet", "mat", "dhurrie", "runner"),
@@ -181,12 +183,14 @@ SUBTYPE_REQUIRED_KEYWORDS: Dict[str, Tuple[str, ...]] = {
 }
 
 SUBTYPE_EXCLUDED_KEYWORDS: Dict[str, Tuple[str, ...]] = {
-    "bed": ("mattress only", "sheet", "pillow", "quilt", "cover", "tray", "box", "lamp", "side table", "coffee table", "wardrobe", "bedside table", "headboard only", "slatted bed base"),
+    "bed": ("mattress only", "sheet", "pillow", "quilt", "cover", "tray", "box", "lamp", "side table", "coffee table", "wardrobe", "bedside table", "headboard only", "slatted bed base", "bed pocket", "bed tent", "bed canopy", "bed curtain", "cot"),
     "sofa": ("cover", "cushion only", "slipcover", "footstool only", "throw", "side table", "coffee table"),
+    "tv_unit": ("bracket", "mount", "cable", "door only", "leg only"),
+    "bedside_table": ("lamp", "tray only", "knob", "handle"),
     "desk": ("chair only", "lamp", "mat", "organizer", "pad", "drawer insert", "cable"),
     "dining_set": ("chair only", "placemat", "runner", "tablecloth", "napkin"),
-    "shelving": ("box", "basket", "tray", "hook"),
-    "wardrobe": ("hanger", "lighting strip", "drawer divider", "box", "handle", "knob"),
+    "shelving": ("box", "basket", "tray", "hook", "corner fitting", "extra shelf", "lid", "knob", "handle", "glass door", "door,"),
+    "wardrobe": ("hanger", "lighting strip", "drawer divider", "box", "handle", "knob", "lid"),
     "curtain": ("rod", "ring", "hook", "tie-back", "bracket", "track"),
     "rug": ("anti-slip", "underlay", "gripper"),
     "lamp": ("side table", "coffee table", "chair", "sofa", "wardrobe", "bed frame", "desk", "shelf"),
@@ -195,11 +199,13 @@ SUBTYPE_EXCLUDED_KEYWORDS: Dict[str, Tuple[str, ...]] = {
 
 # Sanity bounds (INR) per subtype
 SUBTYPE_PRICE_BOUNDS: Dict[str, Tuple[float, float]] = {
-    "bed": (6_000.0, 180_000.0),
+    "bed": (4_000.0, 180_000.0),
     "sofa": (8_000.0, 220_000.0),
+    "tv_unit": (2_500.0, 80_000.0),
+    "bedside_table": (699.0, 25_000.0),
     "desk": (2_500.0, 80_000.0),
     "dining_set": (6_000.0, 180_000.0),
-    "shelving": (1_500.0, 45_000.0),
+    "shelving": (499.0, 45_000.0),
     "wardrobe": (5_000.0, 180_000.0),
     "curtain": (499.0, 25_000.0),
     "rug": (799.0, 40_000.0),

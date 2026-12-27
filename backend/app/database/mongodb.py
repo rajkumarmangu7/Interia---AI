@@ -18,6 +18,8 @@ DESIGNS_COLLECTION = "designs"
 UPLOADED_IMAGES_COLLECTION = "uploaded_images"
 REVOKED_TOKENS_COLLECTION = "revoked_tokens"
 PRICING_RESEARCH_COLLECTION = "pricing_research"
+PRODUCTS_COLLECTION = "products"
+GENERATED_IMAGE_CACHE_COLLECTION = "generated_image_cache"
 
 
 class MongoDBManager:
@@ -116,6 +118,27 @@ class MongoDBManager:
             [("city_normalized", ASCENDING), ("category", ASCENDING), ("created_at", DESCENDING)],
             name="idx_pricing_city_cat_created",
         )
+        db[PRODUCTS_COLLECTION].create_index(
+            [("product_id", ASCENDING)], unique=True, name="uniq_products_product_id"
+        )
+        db[PRODUCTS_COLLECTION].create_index(
+            [("category", ASCENDING), ("item_subtype", ASCENDING), ("price_inr", ASCENDING)],
+            name="idx_products_cat_subtype_price",
+        )
+        db[PRODUCTS_COLLECTION].create_index(
+            [("budget_tier", ASCENDING), ("verification_status", ASCENDING)],
+            name="idx_products_tier_verified",
+        )
+        db[PRODUCTS_COLLECTION].create_index(
+            [("source_url", ASCENDING)], sparse=True, name="idx_products_source_url"
+        )
+        db[GENERATED_IMAGE_CACHE_COLLECTION].create_index(
+            [("cache_key", ASCENDING)], unique=True, name="uniq_gen_cache_key"
+        )
+        db[GENERATED_IMAGE_CACHE_COLLECTION].create_index(
+            [("user_id", ASCENDING), ("image_id", ASCENDING)],
+            name="idx_gen_cache_user_image",
+        )
 
 
 mongo_manager = MongoDBManager()
@@ -144,3 +167,11 @@ def get_revoked_tokens_collection(db: Optional[Database] = None) -> Collection:
 
 def get_pricing_research_collection(db: Optional[Database] = None) -> Collection:
     return (db if db is not None else get_database())[PRICING_RESEARCH_COLLECTION]
+
+
+def get_products_collection(db: Optional[Database] = None) -> Collection:
+    return (db if db is not None else get_database())[PRODUCTS_COLLECTION]
+
+
+def get_generated_image_cache_collection(db: Optional[Database] = None) -> Collection:
+    return (db if db is not None else get_database())[GENERATED_IMAGE_CACHE_COLLECTION]

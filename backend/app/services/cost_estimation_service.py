@@ -12,6 +12,7 @@ from app.schemas.budget_schema import (
     BudgetEvaluationResult,
     BudgetTier,
     CostBreakdownItem,
+    PhasedMakeoverOption,
     PriceSourceInfo,
     RoomDimensions,
 )
@@ -34,6 +35,16 @@ def _build_cost_item(
     unit_price_inr: Optional[float] = None,
     additional_cost_inr: float = 0.0,
     tax_or_delivery_inr: float = 0.0,
+    product_id: Optional[str] = None,
+    brand: Optional[str] = None,
+    dimensions: Optional[str] = None,
+    material_and_finish: Optional[str] = None,
+    image_url: Optional[str] = None,
+    gst_included_in_mrp: bool = False,
+    gst_rate_pct: Optional[float] = None,
+    delivery_cost_inr: Optional[float] = None,
+    installation_cost_inr: Optional[float] = None,
+    is_price_verified: bool = False,
     price_source: Optional[PriceSourceInfo] = None,
 ) -> CostBreakdownItem:
     """Construct a CostBreakdownItem with mathematically consistent pricing details and honest source metadata."""
@@ -55,6 +66,15 @@ def _build_cost_item(
         formula_parts.append(f"{sign} Rs. {abs(rounding_adj):,.2f} rounding")
     formula = " ".join(formula_parts) + f" = Rs. {estimated_cost_inr:,.2f}"
 
+    resolved_source = price_source or PriceSourceInfo(
+        supplier_name=None,
+        product_reference=None,
+        source_url=None,
+        verification_status="indicative_estimate",
+        last_verified_date=None,
+        applicable_location=DEFAULT_INDICATIVE_LOCATION,
+    )
+
     return CostBreakdownItem(
         category=category,  # type: ignore[arg-type]
         item=item,
@@ -71,15 +91,17 @@ def _build_cost_item(
         tax_or_delivery_inr=tax_del,
         rounding_adjustment_inr=rounding_adj,
         calculation_formula=formula,
-        price_source=price_source
-        or PriceSourceInfo(
-            supplier_name=None,
-            product_reference=None,
-            source_url=None,
-            verification_status="indicative_estimate",
-            last_verified_date=None,
-            applicable_location=DEFAULT_INDICATIVE_LOCATION,
-        ),
+        product_id=product_id,
+        brand=brand,
+        dimensions=dimensions,
+        material_and_finish=material_and_finish,
+        image_url=image_url,
+        gst_included_in_mrp=gst_included_in_mrp,
+        gst_rate_pct=gst_rate_pct,
+        delivery_cost_inr=delivery_cost_inr,
+        installation_cost_inr=installation_cost_inr,
+        is_price_verified=is_price_verified,
+        price_source=resolved_source,
     )
 
 # ---------------------------------------------------------------------------
@@ -158,20 +180,20 @@ FURNITURE_PACKAGE_INR: Dict[str, Dict[BudgetTier, List[Tuple[str, float, bool]]]
     },
     "kitchen": {
         "ultra_budget": [
-            ("Modular metal/wire racks & wall shelf storage", 6500, False),
-            ("Countertop organizer & spice rack", 2200, True),
+            ("Modular metal/wire racks & basic shutter repaint", 5500, False),
+            ("Countertop organizer & spice rack", 1800, True),
         ],
         "economy": [
-            ("Basic laminate base cabinet refurbishment", 24000, False),
-            ("Open wall-mounted plate/spice shelving", 7000, True),
+            ("Basic laminate base cabinet refurbishment", 16000, False),
+            ("Open wall-mounted plate/spice shelving", 4500, True),
         ],
         "mid_range": [
-            ("Semi-modular waterproof ply + laminate cabinets", 65000, False),
-            ("Quartz/granite countertop upgrade", 22000, True),
+            ("Two-tone matte/satin laminate modular cabinets & hardware", 21500, False),
+            ("Modern subway backsplash & compact wall storage", 5500, True),
         ],
         "premium": [
-            ("Full modular acrylic kitchen cabinetry + soft-close", 130000, False),
-            ("Engineered quartz countertop & tall pantry unit", 45000, True),
+            ("Handleless acrylic/wood-accent modular cabinetry + soft-close", 35000, False),
+            ("Engineered quartz/marble-look countertop & tall pantry upgrade", 15000, True),
         ],
     },
     "study room": {
@@ -194,6 +216,46 @@ FURNITURE_PACKAGE_INR: Dict[str, Dict[BudgetTier, List[Tuple[str, float, bool]]]
             ("Custom veneer executive desk & credenza", 45000, False),
             ("Premium ergonomic chair", 28000, False),
             ("Floor-to-ceiling library shelving", 42000, True),
+        ],
+    },
+    "office": {
+        "ultra_budget": [
+            ("Compact laminate office work desk", 4800, False),
+            ("Basic mesh task chair", 4000, False),
+            ("Simple wall shelf / file organizer", 2200, True),
+        ],
+        "economy": [
+            ("Modular office desk with drawer pedestal", 9500, False),
+            ("Ergonomic mid-back office chair", 7000, False),
+            ("Compact storage cabinet", 6500, True),
+        ],
+        "mid_range": [
+            ("Wide modular executive work desk", 24000, False),
+            ("Ergonomic high-back mesh chair", 15000, False),
+            ("Closed filing & display cabinet", 18000, True),
+        ],
+        "premium": [
+            ("Custom walnut/veneer executive desk & credenza", 48000, False),
+            ("Flagship ergonomic office chair", 30000, False),
+            ("Floor-to-ceiling modular office storage", 40000, True),
+        ],
+    },
+    "bathroom": {
+        "ultra_budget": [
+            ("Compact wall mirror & basic shelf accessories", 2500, False),
+            ("Towel rail, soap dispenser & organizer set", 1800, True),
+        ],
+        "economy": [
+            ("Moisture-resistant laminate vanity cabinet", 9500, False),
+            ("Framed mirror & chrome bathroom fittings", 4500, True),
+        ],
+        "mid_range": [
+            ("Modular vanity unit with quartz/ceramic basin", 22000, False),
+            ("LED backlit mirror & modern shower/faucet fittings", 12000, True),
+        ],
+        "premium": [
+            ("Custom fluted/stone-top floating vanity & mirror cabinet", 42000, False),
+            ("Premium brushed-brass/matte-black fixtures & glass partition", 26000, True),
         ],
     },
     "dining room": {
@@ -319,16 +381,20 @@ ASSUMPTIONS_DISCLAIMER = (
 
 def _normalize_room_key(room_type: str) -> str:
     rt = (room_type or "").strip().lower()
-    if "bed" in rt:
-        return "bedroom"
-    if "living" in rt or "hall" in rt or "lounge" in rt:
-        return "living room"
     if "kitchen" in rt:
         return "kitchen"
-    if "study" in rt or "office" in rt or "work" in rt:
-        return "study room"
+    if any(k in rt for k in ("bath", "washroom", "restroom", "toilet", "shower", "wc")):
+        return "bathroom"
     if "dining" in rt:
         return "dining room"
+    if any(k in rt for k in ("bed", "dormitory", "dorm")):
+        return "bedroom"
+    if any(k in rt for k in ("office", "workspace", "workstation")):
+        return "office"
+    if any(k in rt for k in ("study", "library")):
+        return "study room"
+    if any(k in rt for k in ("living", "hall", "lounge", "parlor", "parlour", "sitting")):
+        return "living room"
     return "other"
 
 
@@ -354,14 +420,69 @@ def parse_budget_inr(budget_str: Optional[str]) -> Optional[float]:
     return None
 
 
-def determine_budget_tier(budget_inr: float, floor_area_sqft: float) -> BudgetTier:
-    """Classify INR renovation budget relative to room floor area (INR per sq ft)."""
-    per_sqft = budget_inr / max(floor_area_sqft, 50.0)
-    if per_sqft < 350 or budget_inr < 35_000:
+ROOM_COMPLEXITY_FACTOR: Dict[str, float] = {
+    "kitchen": 1.00,
+    "living room": 1.12,
+    "dining room": 1.05,
+    "bathroom": 1.00,
+    "bedroom": 1.00,
+    "study room": 0.90,
+    "office": 0.95,
+    "other": 1.00,
+}
+
+
+def determine_budget_tier(
+    budget_inr: float,
+    floor_area_sqft: float,
+    room_type: str = "bedroom",
+    include_flooring_replacement: bool = False,
+    include_wardrobe_or_storage: bool = True,
+) -> BudgetTier:
+    """Classify INR renovation budget using budget, room area, room type, and scope of work.
+
+    Calibrated so ₹20K, ₹60K, and ₹1L map to genuinely distinct quality tiers:
+      - Bedroom (12x10 ft): ₹20K -> ultra_budget, ₹60K -> economy, ₹1L -> mid_range, ≥₹1.65L -> premium
+      - Kitchen (typical 60-160 sq ft surface/modular makeover):
+          ₹20K -> ultra_budget, ₹60K -> mid_range, ₹1L -> premium
+    """
+    room_key = _normalize_room_key(room_type)
+    room_factor = ROOM_COMPLEXITY_FACTOR.get(room_key, 1.0)
+    scope_factor = 1.0
+    if include_flooring_replacement:
+        scope_factor += 0.15
+    if include_wardrobe_or_storage:
+        scope_factor += 0.08
+    else:
+        scope_factor -= 0.12
+
+    effective_area = max(floor_area_sqft, 60.0) * room_factor * scope_factor
+    eff_per_sqft = budget_inr / effective_area
+
+    if room_key == "kitchen":
+        if budget_inr < 35_000 or eff_per_sqft < 220:
+            return "ultra_budget"
+        if budget_inr < 50_000 or eff_per_sqft < 310:
+            return "economy"
+        if budget_inr < 85_000 or eff_per_sqft < 520:
+            return "mid_range"
+        return "premium"
+
+    if room_key == "living room":
+        # Typical Indian living rooms (140-220 sq ft) should still differentiate ₹20K / ₹60K / ₹1L cleanly.
+        if budget_inr < 35_000 or eff_per_sqft < 180:
+            return "ultra_budget"
+        if budget_inr < 85_000 or eff_per_sqft < 390:
+            return "economy"
+        if budget_inr < 165_000 or eff_per_sqft < 760:
+            return "mid_range"
+        return "premium"
+
+    if eff_per_sqft < 280 or budget_inr < 35_000:
         return "ultra_budget"
-    if per_sqft < 850 or budget_inr < 95_000:
+    if eff_per_sqft < 650 or budget_inr < 85_000:
         return "economy"
-    if per_sqft < 1700 or budget_inr < 220_000:
+    if eff_per_sqft < 1200 or budget_inr < 165_000:
         return "mid_range"
     return "premium"
 
@@ -429,6 +550,9 @@ def _compute_items_for_tier(
     # 3. Flooring
     if include_flooring_replacement and tier in ("ultra_budget", "economy"):
         fl_rate, fl_desc = 55.0, "Budget peel-and-stick vinyl plank flooring over existing base"
+    elif room_key == "kitchen" and not include_flooring_replacement:
+        # Kitchen surface/cabinet makeover budgets retain existing tile flooring by default
+        fl_rate, fl_desc = 0.0, "Retain existing kitchen floor tiles; deep clean & regrout only"
     else:
         fl_rate, fl_desc = FLOORING_RATE_PER_SQFT_INR[tier]
     fl_area = round(floor_sqft, 1)
@@ -456,15 +580,24 @@ def _compute_items_for_tier(
         )
     )
 
-    # 4. Materials, curtains & soft furnishings
-    mat_base, mat_desc = MATERIALS_AND_FURNISHINGS_INR[tier]
+    # 4. Materials, backsplash/hardware (kitchens do NOT use bedroom floor-to-ceiling drapery!)
+    if room_key == "kitchen":
+        kitchen_mat_map: Dict[BudgetTier, Tuple[float, str]] = {
+            "ultra_budget": (1500.0, "Cabinet hinges/handles, silicone sealant & putty touch-ups"),
+            "economy": (3200.0, "Brushed-steel handles, basic backsplash trim & wall prep sundries"),
+            "mid_range": (4800.0, "Modern subway tile backsplash materials, matte-black pulls & edge trims"),
+            "premium": (7500.0, "Full-height marble-look backsplash materials, soft-close hardware & brushed-brass pulls"),
+        }
+        mat_base, mat_desc = kitchen_mat_map[tier]
+    else:
+        mat_base, mat_desc = MATERIALS_AND_FURNISHINGS_INR[tier]
     mat_cost = float(round(mat_base * size_factor, -2))
     items.append(
         _build_cost_item(
             category="materials",
             item=mat_desc,
             estimated_cost_inr=mat_cost,
-            basis_note=f"Approximate materials, hardware & curtains package ({tier.replace('_', ' ')})",
+            basis_note=f"Approximate materials, hardware & trim package ({tier.replace('_', ' ')})",
             specification=f"{mat_desc}; sized for {floor_sqft:.0f} sq ft room",
             tier=item_tier,
             is_optional=False,
@@ -475,7 +608,16 @@ def _compute_items_for_tier(
     )
 
     # 5. Lighting
-    light_base, light_desc = LIGHTING_PACKAGE_INR[tier]
+    if room_key == "kitchen":
+        kitchen_light_map: Dict[BudgetTier, Tuple[float, str]] = {
+            "ultra_budget": (1200.0, "Warm LED tube/batten task light"),
+            "economy": (2600.0, "LED ceiling panel + compact counter task light"),
+            "mid_range": (4500.0, "Warm under-cabinet LED strip + modern ceiling fixture"),
+            "premium": (8500.0, "Layered under-cabinet LED task strips + warm pendant/flush fixture"),
+        }
+        light_base, light_desc = kitchen_light_map[tier]
+    else:
+        light_base, light_desc = LIGHTING_PACKAGE_INR[tier]
     light_cost = float(round(light_base * (0.85 + 0.15 * size_factor), -2))
     items.append(
         _build_cost_item(
@@ -512,7 +654,16 @@ def _compute_items_for_tier(
     )
 
     # 7. Other necessary expenses (delivery, consumables, minor repairs)
-    other_cost = float(round(OTHER_EXPENSES_INR[tier] * size_factor, -2))
+    if room_key == "kitchen":
+        kitchen_other_map: Dict[BudgetTier, float] = {
+            "ultra_budget": 1000.0,
+            "economy": 2000.0,
+            "mid_range": 3000.0,
+            "premium": 4500.0,
+        }
+        other_cost = float(round(kitchen_other_map[tier] * size_factor, -2))
+    else:
+        other_cost = float(round(OTHER_EXPENSES_INR[tier] * size_factor, -2))
     items.append(
         _build_cost_item(
             category="other_expenses",
@@ -964,6 +1115,10 @@ def _infer_line_item_subtype(item: CostBreakdownItem) -> Optional[str]:
     if item.category == "furniture":
         if any(k in text for k in ("wardrobe", "almirah", "closet")):
             return "wardrobe"
+        if any(k in text for k in ("tv unit", "tv console", "tv shelf", "tv bench", "entertainment", "media unit")):
+            return "tv_unit"
+        if any(k in text for k in ("bedside", "nightstand", "side stool")):
+            return "bedside_table"
         if any(k in text for k in ("bed frame", "queen bed", "king bed", "hardwood bed", "wood bed")):
             return "bed"
         if "sofa" in text or "sectional" in text or "futon" in text:
@@ -1006,6 +1161,7 @@ def _pick_best_validated_candidate(
     allowed_units: set[str],
     min_ratio: float = 0.45,
     max_ratio: float = 1.80,
+    prefer_cheapest: bool = False,
 ) -> Tuple[Optional[object], Optional[str]]:
     """Select the closest-priced semantically validated source matching subtype, unit, and price band.
 
@@ -1020,14 +1176,17 @@ def _pick_best_validated_candidate(
     saw_unit_mismatch = False
 
     for rec in candidates:
-        grounded = bool(getattr(rec, "grounded_url_confirmed", False))
+        grounded = bool(getattr(rec, "grounded_url_confirmed", False)) or (
+            getattr(rec, "verification_status", "unverified") != "unverified"
+            and bool(getattr(rec, "source_url", None))
+        )
         source_url = getattr(rec, "source_url", None)
-        source_name = getattr(rec, "source_name", None)
+        source_name = getattr(rec, "brand", None) or getattr(rec, "source_name", None)
         price = getattr(rec, "price_inr", None)
         unit = str(getattr(rec, "unit", "") or "").strip().lower()
         rec_subtype = getattr(rec, "item_subtype", None)
-        rec_name = str(getattr(rec, "item_name", "") or "").lower()
-        rec_spec = str(getattr(rec, "specification", "") or "").lower()
+        rec_name = str(getattr(rec, "name", None) or getattr(rec, "item_name", "") or "").lower()
+        rec_spec = str(getattr(rec, "material_and_finish", None) or getattr(rec, "specification", "") or "").lower()
 
         if not grounded or not source_url or not source_name or price is None or float(price) <= 0:
             continue
@@ -1045,11 +1204,14 @@ def _pick_best_validated_candidate(
             subtype_checks = {
                 "bed": ("bed frame", "queen bed", "king bed", "bed with", "ottoman bed"),
                 "sofa": ("sofa", "couch", "sectional", "loveseat"),
+                "tv_unit": ("tv bench", "tv unit", "media unit", "tv stand"),
+                "bedside_table": ("bedside table", "nightstand", "chest of 2 drawers"),
                 "desk": ("desk", "study table"),
                 "dining_set": ("dining",),
-                "shelving": ("shelf", "shelving", "rack", "bookcase"),
+                "shelving": ("shelf", "shelving", "rack", "bookcase", "cabinet"),
                 "wardrobe": ("wardrobe", "closet", "kleppstad", "nodeland"),
                 "curtain": ("curtain", "sheer", "block-out", "blackout", "drape"),
+                "rug": ("rug", "carpet", "flatwoven"),
                 "lamp": ("lamp", "light", "led", "pendant", "bulb"),
                 "wall_decor": ("frame", "vase", "mirror", "poster", "plant"),
                 "paint": ("paint", "emulsion", "distemper"),
@@ -1075,7 +1237,10 @@ def _pick_best_validated_candidate(
         valid_pool.append((abs(p - target_cost_inr), rec))
 
     if valid_pool:
-        valid_pool.sort(key=lambda pair: pair[0])
+        if prefer_cheapest:
+            valid_pool.sort(key=lambda pair: float(getattr(pair[1], "price_inr")))
+        else:
+            valid_pool.sort(key=lambda pair: pair[0])
         return valid_pool[0][1], None
 
     if saw_band_mismatch:
@@ -1109,13 +1274,27 @@ def _apply_researched_prices(
 
     def _source_from_rec(rec: object) -> PriceSourceInfo:
         return PriceSourceInfo(
-            supplier_name=getattr(rec, "source_name", None),
-            product_reference=getattr(rec, "item_name", None),
+            supplier_name=getattr(rec, "brand", None) or getattr(rec, "source_name", None),
+            product_reference=getattr(rec, "name", None) or getattr(rec, "item_name", None),
             source_url=getattr(rec, "source_url", None),
             verification_status="published_online_price",
-            last_verified_date=getattr(rec, "date_researched", None),
-            applicable_location=getattr(rec, "location", None),
+            last_verified_date=getattr(rec, "verification_date", None) or getattr(rec, "date_researched", None),
+            applicable_location=getattr(rec, "city_availability", None) or getattr(rec, "location", None),
         )
+
+    def _rec_meta(rec: object) -> Dict[str, object]:
+        return {
+            "product_id": getattr(rec, "product_id", None),
+            "brand": getattr(rec, "brand", None) or getattr(rec, "source_name", None),
+            "dimensions": getattr(rec, "dimensions", None),
+            "material_and_finish": getattr(rec, "material_and_finish", None),
+            "image_url": getattr(rec, "image_url", None),
+            "gst_included_in_mrp": bool(getattr(rec, "gst_included_in_mrp", False)),
+            "gst_rate_pct": getattr(rec, "gst_rate_pct", None),
+            "delivery_cost_inr": getattr(rec, "delivery_cost_inr", None),
+            "installation_cost_inr": getattr(rec, "installation_cost_inr", None),
+            "is_price_verified": True,
+        }
 
     applied_count = 0
     notes: List[str] = []
@@ -1134,7 +1313,13 @@ def _apply_researched_prices(
         if subtype == "wardrobe":
             candidates = _as_candidate_list(researched_prices.get("wardrobes_and_storage"))
             allowed_units = {"piece"}
-        elif subtype in ("bed", "sofa", "desk", "dining_set", "shelving"):
+        elif subtype == "shelving":
+            candidates = (
+                _as_candidate_list(researched_prices.get("wardrobes_and_storage"))
+                + _as_candidate_list(researched_prices.get("furniture"))
+            )
+            allowed_units = {"piece"}
+        elif subtype in ("bed", "sofa", "tv_unit", "bedside_table", "desk", "dining_set"):
             candidates = _as_candidate_list(researched_prices.get("furniture"))
             allowed_units = {"piece"}
         elif subtype == "paint":
@@ -1163,10 +1348,11 @@ def _apply_researched_prices(
 
         work_idx = orig_idx + insert_offset
 
-        # Split multi-item materials package cleanly so a single ₹999 curtain NEVER wipes out hardware/putty/cushions!
+        # Split multi-item materials package cleanly so a single ₹899 curtain NEVER wipes out hardware/putty/cushions!
+        prefer_cheapest_now = (tier == "ultra_budget") or (not base_was_compliant)
         if subtype == "curtain":
-            qty_curtain = 2.0
-            per_set_target = max(600.0, cur.estimated_cost_inr * 0.25)
+            qty_curtain = 1.0 if (budget_inr is not None and budget_inr <= 25_000) or cur.estimated_cost_inr < 3_500 else 2.0
+            per_set_target = max(600.0, cur.estimated_cost_inr * 0.28)
             best, reason = _pick_best_validated_candidate(
                 candidates,
                 expected_subtype="curtain",
@@ -1174,6 +1360,7 @@ def _apply_researched_prices(
                 allowed_units=allowed_units,
                 min_ratio=0.35,
                 max_ratio=2.2,
+                prefer_cheapest=prefer_cheapest_now,
             )
             if best is None:
                 if reason:
@@ -1185,16 +1372,29 @@ def _apply_researched_prices(
                 curtain_total = float(round(unit_p, 0))
                 qty_curtain = 1.0
             remainder = round(max(0.0, cur.estimated_cost_inr - curtain_total), 2)
-            src_name = getattr(best, "source_name")
-            prod_name = getattr(best, "item_name")
+            src_name = getattr(best, "brand", None) or getattr(best, "source_name")
+            prod_name = getattr(best, "name", None) or getattr(best, "item_name")
+            prod_spec = (
+                getattr(best, "specification", None)
+                or " · ".join(
+                    p
+                    for p in (
+                        getattr(best, "material_and_finish", None),
+                        getattr(best, "dimensions", None),
+                    )
+                    if p
+                )
+                or prod_name
+            )
+            meta = _rec_meta(best)
 
             replacement_slice = [
                 _build_cost_item(
                     category="materials",
                     item=f"{prod_name} (window curtains)",
                     estimated_cost_inr=curtain_total,
-                    basis_note=f"Published online price from {src_name} ({int(qty_curtain)} set(s); not a supplier quotation)",
-                    specification=getattr(best, "specification", None) or prod_name,
+                    basis_note=f"Published online price from {src_name} ({int(qty_curtain)} set(s); MRP incl. GST, not a supplier quote)",
+                    specification=prod_spec,
                     tier=cur.tier,
                     is_optional=cur.is_optional,
                     is_upgrade=cur.is_upgrade,
@@ -1202,6 +1402,7 @@ def _apply_researched_prices(
                     unit=str(getattr(best, "unit", "set")),
                     unit_price_inr=unit_p,
                     price_source=_source_from_rec(best),
+                    **meta,
                 )
             ]
             if remainder >= 500.0:
@@ -1232,13 +1433,15 @@ def _apply_researched_prices(
 
         # Direct 1:1 validated match (per-sqft paint/flooring uses unit price target!)
         target_for_match = float(cur.unit_price_inr or 0.0) if subtype in ("paint", "flooring") else cur.estimated_cost_inr
+        low_ratio = 0.35 if (prefer_cheapest_now and subtype in ("lamp", "wall_decor", "bedside_table")) else 0.45
         best, reason = _pick_best_validated_candidate(
             candidates,
             expected_subtype=subtype,
             target_cost_inr=target_for_match,
             allowed_units=allowed_units,
-            min_ratio=0.45,
+            min_ratio=low_ratio,
             max_ratio=1.80,
+            prefer_cheapest=prefer_cheapest_now,
         )
         if best is None:
             if reason:
@@ -1247,22 +1450,42 @@ def _apply_researched_prices(
 
         unit_p = round(float(getattr(best, "price_inr")), 2)
         new_total = float(round(cur.quantity * unit_p, 0))
-        src_name = getattr(best, "source_name")
-        prod_name = getattr(best, "item_name")
+        src_name = getattr(best, "brand", None) or getattr(best, "source_name")
+        prod_name = getattr(best, "name", None) or getattr(best, "item_name")
+        prod_spec = (
+            getattr(best, "specification", None)
+            or " · ".join(
+                p
+                for p in (
+                    getattr(best, "material_and_finish", None),
+                    getattr(best, "dimensions", None),
+                )
+                if p
+            )
+            or cur.specification
+        )
         display_item = f"{prod_name} ({cur.item})" if cur.category in ("furniture", "lighting") else prod_name
+        meta = _rec_meta(best)
+        _prod_tier = getattr(best, "budget_tier", None)
+        _mapped_item_tier = (
+            "standard"
+            if _prod_tier == "mid_range"
+            else (_prod_tier if _prod_tier in ("economy", "standard", "premium") else cur.tier)
+        )
         candidate_item = _build_cost_item(
             category=cur.category,
             item=display_item[:140],
             estimated_cost_inr=new_total,
             basis_note=f"Published online price from {src_name} (matched subtype '{subtype}'; not a supplier quotation)",
-            specification=getattr(best, "specification", None) or cur.specification,
-            tier=cur.tier,
+            specification=prod_spec,
+            tier=_mapped_item_tier,
             is_optional=cur.is_optional,
             is_upgrade=cur.is_upgrade,
             quantity=cur.quantity,
             unit=cur.unit,
             unit_price_inr=unit_p,
             price_source=_source_from_rec(best),
+            **meta,
         )
         trial = accepted_items[:work_idx] + [candidate_item] + accepted_items[work_idx + 1 :]
         if base_was_compliant and _items_total(_recalculate_overheads(trial, tier, size_factor)) > budget_inr:
@@ -1283,6 +1506,284 @@ def _apply_researched_prices(
     return items, 0, notes
 
 
+def _find_cheapest_verified(
+    researched_prices: Optional[Dict[str, object]],
+    keys: List[str],
+    expected_subtype: str,
+    exclude_name_tokens: Tuple[str, ...] = (),
+) -> Optional[object]:
+    """Return the lowest-priced verified catalog product matching subtype (never invents prices)."""
+    if not researched_prices:
+        return None
+    matches: List[object] = []
+    for k in keys:
+        for rec in _as_candidate_list(researched_prices.get(k)):
+            status = getattr(rec, "verification_status", "unverified")
+            src_url = getattr(rec, "source_url", None)
+            price = getattr(rec, "price_inr", None)
+            rec_sub = str(getattr(rec, "item_subtype", "") or "").lower()
+            name = str(getattr(rec, "name", None) or getattr(rec, "item_name", "") or "").lower()
+            if status == "unverified" or not src_url or price is None or float(price) <= 0:
+                continue
+            if rec_sub and rec_sub != expected_subtype:
+                continue
+            if exclude_name_tokens and any(tok in name for tok in exclude_name_tokens):
+                continue
+            matches.append(rec)
+    if not matches:
+        return None
+    matches.sort(key=lambda r: float(getattr(r, "price_inr")))
+    return matches[0]
+
+
+def _build_phased_makeover_option(
+    *,
+    room_key: str,
+    dimensions: RoomDimensions,
+    budget_inr: float,
+    researched_prices: Optional[Dict[str, object]],
+    include_wardrobe_or_storage: bool,
+    include_flooring_replacement: bool,
+) -> PhasedMakeoverOption:
+    """Build an honest Phase 1 Essential Refresh option when a full renovation exceeds budget.
+
+    Explicitly retains existing heavy furniture & flooring and lists every exclusion.
+    Never fabricates product prices or claims compliance if even the refresh exceeds budget.
+    """
+    floor_sqft = dimensions.floor_area_sqft
+    wall_sqft = dimensions.wall_area_sqft
+    paintable_sqft = round(wall_sqft + floor_sqft, 1)
+    size_factor = max(0.75, min(1.8, floor_sqft / 120.0))
+    items: List[CostBreakdownItem] = []
+
+    def _verified_item(cat: str, rec: object, display_suffix: str, fallback_unit: str = "piece") -> CostBreakdownItem:
+        unit_p = round(float(getattr(rec, "price_inr")), 2)
+        src_name = getattr(rec, "brand", None) or getattr(rec, "source_name", None) or "Verified retailer"
+        prod_name = getattr(rec, "name", None) or getattr(rec, "item_name", None) or display_suffix
+        spec = getattr(rec, "specification", None) or getattr(rec, "material_and_finish", None) or prod_name
+        return _build_cost_item(
+            category=cat,
+            item=f"{prod_name} ({display_suffix})",
+            estimated_cost_inr=float(round(unit_p, 0)),
+            basis_note=f"Published online MRP from {src_name} (GST incl.; not a supplier quote)",
+            specification=spec,
+            tier="essential",
+            quantity=1.0,
+            unit=str(getattr(rec, "unit", fallback_unit) or fallback_unit),
+            unit_price_inr=unit_p,
+            product_id=getattr(rec, "product_id", None),
+            brand=src_name,
+            dimensions=getattr(rec, "dimensions", None),
+            material_and_finish=getattr(rec, "material_and_finish", None),
+            gst_included_in_mrp=bool(getattr(rec, "gst_included_in_mrp", True)),
+            gst_rate_pct=getattr(rec, "gst_rate_pct", None),
+            is_price_verified=True,
+            price_source=PriceSourceInfo(
+                supplier_name=src_name,
+                product_reference=prod_name,
+                source_url=getattr(rec, "source_url", None),
+                verification_status="published_online_price",
+                last_verified_date=getattr(rec, "verification_date", None) or getattr(rec, "date_researched", None),
+                applicable_location=getattr(rec, "city_availability", None) or getattr(rec, "location", None),
+            ),
+        )
+
+    # 1. Economy distemper wall & ceiling refresh (materials only)
+    paint_rate, paint_desc = PAINT_RATE_PER_SQFT_INR["ultra_budget"]
+    paint_cost = float(round(paintable_sqft * paint_rate, -2))
+    items.append(
+        _build_cost_item(
+            category="painting_and_wall_treatments",
+            item=paint_desc,
+            estimated_cost_inr=paint_cost,
+            basis_note=f"~Rs. {paint_rate:.0f}/sq ft x {paintable_sqft:.1f} sq ft (materials only)",
+            specification=f"{paint_desc} for {paintable_sqft:.1f} sq ft paintable walls + ceiling",
+            tier="essential",
+            quantity=paintable_sqft,
+            unit="sqft",
+            unit_price_inr=paint_rate,
+        )
+    )
+
+    # 2. Existing floor retained
+    items.append(
+        _build_cost_item(
+            category="flooring",
+            item="Retain existing flooring; deep clean only",
+            estimated_cost_inr=0.0,
+            basis_note="Excluded from Phase 1 replacement to protect budget",
+            specification=f"Existing floor retained ({floor_sqft:.1f} sq ft); no replacement cost",
+            tier="essential",
+            quantity=round(floor_sqft, 1),
+            unit="sqft",
+            unit_price_inr=0.0,
+        )
+    )
+
+    # 3. Verified curtain (1 set) + indicative rod/putty sundries
+    curtain_rec = _find_cheapest_verified(researched_prices, ["curtains_and_furnishings"], "curtain")
+    if curtain_rec is not None:
+        items.append(_verified_item("materials", curtain_rec, "window curtains, 1 set", "set"))
+    else:
+        items.append(
+            _build_cost_item(
+                category="materials",
+                item="Basic ready-made cotton/net curtains (1 set)",
+                estimated_cost_inr=1200.0,
+                basis_note="Indicative low-cost curtain allowance",
+                tier="essential",
+                quantity=1.0,
+                unit="set",
+                unit_price_inr=1200.0,
+            )
+        )
+    items.append(
+        _build_cost_item(
+            category="materials",
+            item="Curtain rod, brackets, fasteners & wall putty touch-ups",
+            estimated_cost_inr=1500.0,
+            basis_note="Indicative mounting hardware & surface prep allowance",
+            tier="essential",
+            quantity=1.0,
+            unit="package",
+            unit_price_inr=1500.0,
+        )
+    )
+
+    # 4. Verified low-budget lamp
+    lamp_rec = _find_cheapest_verified(researched_prices, ["lighting"], "lamp")
+    if lamp_rec is not None:
+        items.append(_verified_item("lighting", lamp_rec, "accent/task lighting"))
+    else:
+        items.append(
+            _build_cost_item(
+                category="lighting",
+                item="Warm LED batten & compact bedside LED lamp",
+                estimated_cost_inr=1400.0,
+                basis_note="Indicative basic lighting allowance",
+                tier="essential",
+                quantity=1.0,
+                unit="set",
+                unit_price_inr=1400.0,
+            )
+        )
+
+    # 5. Verified woven area rug (over existing floor)
+    rug_rec = _find_cheapest_verified(researched_prices, ["curtains_and_furnishings"], "rug")
+    if rug_rec is not None:
+        items.append(_verified_item("materials", rug_rec, "woven floor rug"))
+
+    # 6. Verified minimal wall decor (skip adhesive hook-only items)
+    decor_rec = _find_cheapest_verified(
+        researched_prices,
+        ["decor"],
+        "wall_decor",
+        exclude_name_tokens=("hook", "alfta"),
+    )
+    if decor_rec is not None:
+        items.append(_verified_item("materials", decor_rec, "minimal decor accent"))
+
+    # 7. Optional low-cost bedside table (bedroom) or compact wall shelf if room fits within budget
+    recomputed_base = _recalculate_overheads(items, "ultra_budget", size_factor)
+    if room_key == "bedroom":
+        side_rec = _find_cheapest_verified(researched_prices, ["furniture"], "bedside_table")
+        if side_rec is not None:
+            candidate = _recalculate_overheads(
+                items + [_verified_item("furniture", side_rec, "compact bedside table")],
+                "ultra_budget",
+                size_factor,
+            )
+            if _items_total(candidate) <= budget_inr:
+                items = items + [_verified_item("furniture", side_rec, "compact bedside table")]
+                recomputed_base = candidate
+
+    # Final overheads & totals
+    final_items = recomputed_base
+    # If room has high wall area and slight overrun on optional rug/decor, trim ONLY optional rug/decor honestly
+    if _items_total(final_items) > budget_inr:
+        trimmed = [i for i in items if "woven floor rug" not in i.item and "minimal decor accent" not in i.item]
+        trimmed_overheads = _recalculate_overheads(trimmed, "ultra_budget", size_factor)
+        if _items_total(trimmed_overheads) < _items_total(final_items):
+            final_items = trimmed_overheads
+
+    phased_total = _items_total(final_items)
+    verified_sum = round(sum(i.estimated_cost_inr for i in final_items if i.is_price_verified), 2)
+    indicative_sum = round(sum(i.estimated_cost_inr for i in final_items if not i.is_price_verified), 2)
+    fits = phased_total <= budget_inr
+
+    excluded_by_room: Dict[str, List[str]] = {
+        "bedroom": [
+            "New bed frame (Phase 2 — retain existing bed)",
+            "New mattress (not included in furniture-frame estimates)",
+            "New wardrobe / enclosed storage (Phase 2 — retain existing storage)",
+            "Flooring replacement (existing floor retained & cleaned)",
+            "False ceiling, POP, wall paneling & designer fixtures",
+        ],
+        "living room": [
+            "New sofa / sectional seating (Phase 2 — retain existing sofa)",
+            "New coffee table & TV entertainment unit (Phase 2)",
+            "Flooring replacement (existing floor retained & cleaned)",
+            "False ceiling, wall paneling & chandelier lighting",
+        ],
+        "kitchen": [
+            "Modular base & wall cabinetry (Phase 2)",
+            "Countertop replacement (quartz/granite)",
+            "Appliances, chimney & plumbing fixtures",
+            "Flooring & backsplash tile replacement",
+        ],
+        "study room": [
+            "New study desk & ergonomic chair (Phase 2)",
+            "Full-height bookcase / enclosed storage",
+            "Flooring replacement & acoustic paneling",
+        ],
+        "dining room": [
+            "New dining table & chairs set (Phase 2)",
+            "Crockery sideboard / bar console",
+            "Flooring replacement & pendant chandelier",
+        ],
+    }
+    excluded = list(
+        excluded_by_room.get(
+            room_key,
+            [
+                "Major new furniture pieces (Phase 2)",
+                "Flooring replacement (existing floor retained)",
+                "False ceiling & custom carpentry",
+            ],
+        )
+    )
+    if include_flooring_replacement and not any("Flooring" in e for e in excluded):
+        excluded.append("Flooring replacement (deferred to Phase 2)")
+    if include_wardrobe_or_storage and room_key == "bedroom" and not any("wardrobe" in e.lower() for e in excluded):
+        excluded.append("New wardrobe / enclosed storage (deferred to Phase 2)")
+
+    return PhasedMakeoverOption(
+        title="Phase 1: Essential Room Refresh (Keep Existing Heavy Furniture)",
+        description=(
+            "A realistic phased makeover focused on wall paint, curtains, warm lighting, rug, and minimal "
+            "accent upgrades while retaining your existing bed/sofa, wardrobe, and flooring."
+        ),
+        estimated_cost_inr=phased_total,
+        remaining_budget_inr=round(budget_inr - phased_total, 2),
+        fits_budget=fits,
+        verified_products_total_inr=verified_sum,
+        indicative_total_inr=indicative_sum,
+        items=final_items,
+        excluded_items=excluded,
+        rationale=(
+            f"Full renovation with new furniture exceeds Rs. {budget_inr:,.0f}. "
+            + (
+                f"This Phase 1 refresh genuinely fits within Rs. {budget_inr:,.0f} "
+                f"(estimated Rs. {phased_total:,.0f}, leaving Rs. {budget_inr - phased_total:,.0f} buffer) "
+                "using published online MRPs where available plus indicative paint, labour, delivery, and 8% reserve."
+                if fits
+                else f"Even this stripped-back Phase 1 refresh (Rs. {phased_total:,.0f}) exceeds Rs. {budget_inr:,.0f}; "
+                "consider DIY painting or increasing budget."
+            )
+        ),
+    )
+
+
 def estimate_renovation_budget(
     room_type: str,
     dimensions: RoomDimensions,
@@ -1300,7 +1801,13 @@ def estimate_renovation_budget(
 ) -> BudgetEvaluationResult:
     """Compute an approximate INR renovation estimate, revise overruns, and optionally apply upgrades/city research."""
     room_key = _normalize_room_key(room_type)
-    requested_tier = determine_budget_tier(budget_inr, dimensions.floor_area_sqft)
+    requested_tier = determine_budget_tier(
+        budget_inr,
+        dimensions.floor_area_sqft,
+        room_type=room_type,
+        include_flooring_replacement=include_flooring_replacement,
+        include_wardrobe_or_storage=include_wardrobe_or_storage,
+    )
     current_tier: BudgetTier = requested_tier
     revision_notes: List[str] = []
     size_factor = max(0.75, min(1.8, dimensions.floor_area_sqft / 120.0))
@@ -1411,13 +1918,15 @@ def estimate_renovation_budget(
                     f"{len(upgrade_notes)} customer-aligned upgrade(s), keeping total within Rs. {budget_inr:,.0f}."
                 )
 
-    # Step 5: Deterministically overlay grounded published prices for location_city (if available)
+    # Step 5: Deterministically overlay grounded published prices / catalog products (if available)
+    # Use `current_tier` (same overhead/labour tier as Step 4) so swapping a verified product
+    # never jumps overhead % mid-trial and falsely skips affordable catalog matches.
     researched_applied = 0
     if researched_prices:
         best_items, researched_applied, res_notes = _apply_researched_prices(
             best_items,
             researched_prices,
-            final_tier,
+            current_tier,
             size_factor,
             budget_inr=budget_inr,
         )
@@ -1427,6 +1936,20 @@ def estimate_renovation_budget(
             revision_notes.extend(res_notes)
             if not is_compliant:
                 was_revised = True
+
+    # Step 5b: Derive final design-quality tier honestly from ACTUAL selected items when compliant
+    if is_compliant:
+        # For kitchens, if we stayed on the originally requested tier without stepping down,
+        # keep the honest cabinet/material tier (do not let paint/lighting averages silently downgrade
+        # a ₹1L premium or ₹60K mid-range kitchen!).
+        if room_key == "kitchen" and current_tier == requested_tier:
+            final_tier = requested_tier
+        else:
+            final_tier = _infer_effective_tier(best_items, final_tier)
+        if researched_applied > 0 and budget_inr >= 95_000 and final_tier == "economy":
+            # Only promote to mid_range when actual selected items support mid-range quality
+            if sum(1 for i in best_items if i.tier in ("standard", "premium")) >= 2:
+                final_tier = "mid_range"
 
     if is_compliant and not was_revised:
         validation_status = "within_budget"
@@ -1443,12 +1966,73 @@ def estimate_renovation_budget(
 
     line_sum = _items_total(best_items)
     sum_matches = abs(line_sum - best_total) < 0.01
+    verified_total = round(sum(i.estimated_cost_inr for i in best_items if i.is_price_verified), 2)
+    indicative_labour_total = round(
+        sum(i.estimated_cost_inr for i in best_items if not i.is_price_verified and i.category == "labour"),
+        2,
+    )
+    indicative_delivery_install_total = round(
+        sum(i.estimated_cost_inr for i in best_items if not i.is_price_verified and i.category == "other_expenses"),
+        2,
+    )
+    unverified_expenses_total = round(
+        sum(
+            i.estimated_cost_inr
+            for i in best_items
+            if not i.is_price_verified and i.category not in ("labour", "other_expenses")
+        ),
+        2,
+    )
+    estimated_total = round(
+        indicative_labour_total + indicative_delivery_install_total + unverified_expenses_total, 2
+    )
     indicative_count = sum(
         1 for i in best_items if i.price_source.verification_status == "indicative_estimate"
     )
+    mrp_total = round(
+        sum(i.estimated_cost_inr for i in best_items if i.is_price_verified and i.gst_included_in_mrp),
+        2,
+    )
+    taxes_included_note = (
+        f"Rs. {mrp_total:,.0f} of verified online retail MRPs already includes applicable GST "
+        "(exact GST % is not guessed when unpublished by the retailer; zero double-counting). "
+        f"Remaining Rs. {estimated_total:,.0f} are pre-quote indicative allowances "
+        f"(labour Rs. {indicative_labour_total:,.0f}, delivery/sundries Rs. {indicative_delivery_install_total:,.0f}, "
+        f"unverified materials/reserve Rs. {unverified_expenses_total:,.0f})."
+        if mrp_total > 0
+        else (
+            f"No GST-inclusive retail MRPs matched; all Rs. {estimated_total:,.0f} are pre-quote indicative allowances "
+            f"(labour Rs. {indicative_labour_total:,.0f}, delivery/sundries Rs. {indicative_delivery_install_total:,.0f}, "
+            f"unverified materials/reserve Rs. {unverified_expenses_total:,.0f})."
+        )
+    )
+    tax_note = taxes_included_note
+    planning_notice = (
+        "PLANNING ESTIMATE — NOT A CONFIRMED QUOTATION: Published online MRPs reflect retailer "
+        "list prices as researched (delivery & assembly excluded by retailer). Labour, painting, "
+        "hardware, and contingency are indicative Indian market assumptions. Verify local site quotes before purchase."
+    )
+    phased_option: Optional[PhasedMakeoverOption] = None
+    if not is_compliant:
+        phased_option = _build_phased_makeover_option(
+            room_key=room_key,
+            dimensions=dimensions,
+            budget_inr=budget_inr,
+            researched_prices=researched_prices,
+            include_wardrobe_or_storage=include_wardrobe_or_storage,
+            include_flooring_replacement=include_flooring_replacement,
+        )
+
+    tier_basis = (
+        f"Tier '{final_tier.replace('_', ' ')}' assigned from Rs. {budget_inr:,.0f} budget, "
+        f"{dimensions.floor_area_sqft:.0f} sq ft {room_key}, scope "
+        f"(wardrobe={'yes' if include_wardrobe_or_storage else 'no'}, "
+        f"flooring={'yes' if include_flooring_replacement else 'no'}), and actual selected item quality "
+        f"({researched_applied} verified catalog product(s), {indicative_count} indicative allowance(s))."
+    )
     summary_msg = (
-        f"{researched_applied} item(s) matched with semantically validated published online prices "
-        f"(subtype + price-band checked); {indicative_count} item(s) retained as indicative estimates."
+        f"{researched_applied} verified catalog product(s) matched (Rs. {verified_total:,.0f} published MRP); "
+        f"{indicative_count} item(s) retained as indicative estimates (Rs. {estimated_total:,.0f})."
         if researched_applied > 0
         else f"0 online listings passed subtype/price-band checks; all {indicative_count} item(s) use deterministic indicative estimates."
     )
@@ -1475,6 +2059,18 @@ def estimate_renovation_budget(
         location_city=location_city.strip() if location_city and location_city.strip() else None,
         researched_prices_applied=researched_applied,
         indicative_items_count=indicative_count,
+        verified_total_inr=verified_total,
+        estimated_total_inr=estimated_total,
+        verified_products_total_inr=verified_total,
+        indicative_labour_total_inr=indicative_labour_total,
+        indicative_delivery_install_total_inr=indicative_delivery_install_total,
+        unverified_expenses_total_inr=unverified_expenses_total,
+        taxes_included_note=taxes_included_note,
+        planning_vs_quote_notice=planning_notice,
+        phased_makeover_option=phased_option,
+        tax_and_delivery_note=tax_note,
+        can_generate_image=is_compliant,
+        budget_tier_basis=tier_basis,
         source_validation_summary=summary_msg,
         line_items_sum_matches_total=sum_matches,
         live_verification_status=live_verification_status,  # type: ignore[arg-type]

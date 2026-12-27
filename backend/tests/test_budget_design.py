@@ -235,7 +235,8 @@ def test_exact_room_redesign_prompt_varies_by_style_and_strength():
     )
 
     assert "subtle refresh" in low_strength
-    assert "Completely renovate this EXACT uploaded bedroom" in high_indian
+    assert "Transform the movable furniture" in high_indian
+    assert "NEVER move walls, doors, windows" in high_indian
     assert "handloom" in high_indian
     assert "concrete-grey" in high_industrial
     assert high_indian != high_industrial

@@ -74,7 +74,7 @@ const QUICK_STYLES = [
   'Coastal',
 ];
 
-const QUICK_BUDGETS_INR = [35000, 60000, 100000, 150000, 300000];
+const QUICK_BUDGETS_INR = [20000, 60000, 100000, 150000, 300000];
 
 const QUICK_ROOMS = ['bedroom', 'living room', 'kitchen', 'study room', 'dining room'];
 
@@ -161,7 +161,7 @@ export default function StudioPage({ onStepChange }) {
 
   // Step 6: Exact-Room Image-to-Image Redesign
   const [genStatus, setGenStatus] = useState(null);
-  const [strength, setStrength] = useState(0.8);
+  const [strength, setStrength] = useState(0.55);
   const [customPrompt, setCustomPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState(
     'blurry, distorted, warped walls, low quality, cartoon, watermark, text'
@@ -352,12 +352,55 @@ export default function StudioPage({ onStepChange }) {
       setGeneratedVariations([]);
       setAlert({
         type: 'success',
-        message: t('studio.messages.uploaded', {
+        message: `${t('studio.messages.uploaded', {
           name: uploaded.original_filename,
           w: uploaded.width,
           h: uploaded.height,
-        }),
+        })} Detecting room type & layout automatically...`,
       });
+      // Automatically identify room type, architecture & furniture right after upload
+      setAnalyzing(true);
+      try {
+        const autoRes = await analysisApi.analyzeRoom({
+          image_id: uploaded.image_id,
+          additional_context: null,
+        });
+        setVisionResult(autoRes);
+        const canon = autoRes?.analysis?.room_type_canonical;
+        const est = autoRes?.analysis?.room_type_estimate;
+        const conf = autoRes?.analysis?.room_type_confidence;
+        const needsConfirm = Boolean(autoRes?.analysis?.needs_room_confirmation);
+        const label =
+          canon && canon !== 'unknown' && canon !== 'other'
+            ? canon.replace(/\b\w/g, (ch) => ch.toUpperCase())
+            : est && est !== 'uncertain'
+            ? est
+            : 'Unknown';
+        if (canon && canon !== 'unknown' && canon !== 'other' && !needsConfirm) {
+          setRoomType(label);
+          setAlert({
+            type: 'success',
+            message: `Auto-detected room: ${label}${
+              conf != null ? ` (${Math.round(conf * 100)}% confidence)` : ''
+            }. Layout, walls, openings, and furniture captured automatically.`,
+          });
+        } else {
+          setAlert({
+            type: 'warning',
+            message: `Room type uncertain (${label}${
+              conf != null ? `, ${Math.round(conf * 100)}% confidence` : ''
+            }). Please confirm the room type before redesigning.`,
+          });
+        }
+      } catch {
+        setAlert({
+          type: 'warning',
+          message:
+            'Image uploaded. Automatic room detection is temporarily unavailable — you can run Vision Analysis manually in Step 02.',
+        });
+      } finally {
+        setAnalyzing(false);
+      }
     } catch (err) {
       setAlert({ type: 'error', message: formatApiError(err) });
     } finally {
@@ -475,6 +518,10 @@ export default function StudioPage({ onStepChange }) {
 
   const isBudgetEvalStale = Boolean(
     budgetEvaluation && budgetEvalSignature && budgetEvalSignature !== currentBudgetSignature
+  );
+
+  const isBudgetBlocked = Boolean(
+    budgetEvaluation && !isBudgetEvalStale && budgetEvaluation.is_budget_compliant === false
   );
 
   const handleEstimateBudget = async (e, overrideUseRemaining, forceRetryResearch = false) => {
@@ -673,9 +720,16 @@ export default function StudioPage({ onStepChange }) {
     setGeneratingImg(true);
     setAlert({ type: '', message: '' });
     try {
-      const detectedRoom = visionResult?.analysis?.room_type_estimate;
+      const canonRoom = visionResult?.analysis?.room_type_canonical;
+      const detectedRoom =
+        canonRoom && canonRoom !== 'unknown' && canonRoom !== 'other'
+          ? canonRoom
+          : visionResult?.analysis?.room_type_estimate;
+      const needsConfirm = Boolean(visionResult?.analysis?.needs_room_confirmation);
       const effectiveRoomType =
-        roomType.trim() || (detectedRoom && detectedRoom !== 'uncertain' ? detectedRoom : 'room');
+        !needsConfirm && canonRoom && canonRoom !== 'unknown' && canonRoom !== 'other'
+          ? canonRoom
+          : roomType.trim() || (detectedRoom && detectedRoom !== 'uncertain' ? detectedRoom : 'unknown');
       const recsMatchRoom =
         recommendationsResult &&
         (!recommendationsResult.room_type ||
@@ -688,6 +742,7 @@ export default function StudioPage({ onStepChange }) {
         dimensions,
         budget_inr: budgetNum,
         budget_evaluation: isBudgetEvalStale ? null : budgetEvaluation || null,
+        room_analysis: visionResult?.analysis || null,
         preferred_colours: parseCommaList(preferredColoursText),
         recommendations:
           includeRecsInPrompt && recsMatchRoom ? recommendationsResult?.recommendations || null : null,
@@ -1102,6 +1157,16 @@ export default function StudioPage({ onStepChange }) {
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{analyzing ? t('studio.analysis.analyzing') : t('studio.analysis.runBtn')}</span>
               </button>
+
+              {visionResult && (
+                <button
+                  type="button"
+                  onClick={() => switchStep('recommendations')}
+                  className="w-full bg-[#F5F4F2] hover:bg-[#E1E0DD] border border-[#343434] text-[#242423] text-xs font-semibold uppercase tracking-[0.12em] py-3.5 px-5 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <span>{t('studio.analysis.useInPlan')}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1119,27 +1184,92 @@ export default function StudioPage({ onStepChange }) {
             ) : (
               <div className="space-y-6">
                 <div className="bg-[#EAE9E6] border border-[#C7C5C0] p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="bg-[#343434] text-white text-[11px] uppercase tracking-wider px-2.5 py-1">
-                        {translateRoom(visionResult.analysis.room_type_estimate)}
-                      </span>
-                      <span className="text-[11px] font-mono text-[#6E6D6A]">
-                        {t('studio.analysis.modelLabel')}: {visionResult.model}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => switchStep('recommendations')}
-                      className="text-xs font-semibold text-[#242423] border-b border-[#242423] pb-0.5 cursor-pointer"
-                    >
-                      {t('studio.analysis.useInPlan')}
-                    </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="bg-[#343434] text-white text-[11px] uppercase tracking-wider px-2.5 py-1">
+                      {translateRoom(visionResult.analysis.room_type_estimate)}
+                    </span>
+                    <span className="text-[11px] font-mono text-[#6E6D6A]">
+                      {t('studio.analysis.modelLabel')}: {visionResult.model}
+                    </span>
                   </div>
 
                   <p className="text-sm leading-relaxed text-[#2F2F2E]">
                     {visionResult.analysis.overall_summary}
                   </p>
+
+                  {(() => {
+                    const arch = visionResult.architecture_check;
+                    const missingLocal = [];
+                    if (!visionResult.analysis.walls?.length) missingLocal.push('walls');
+                    if (!visionResult.analysis.ceiling?.length) missingLocal.push('ceiling');
+                    if (!visionResult.analysis.camera_viewpoint) missingLocal.push('camera viewpoint');
+                    const missing = arch?.missing_fields?.length ? arch.missing_fields : missingLocal;
+                    const isIncomplete = arch ? !arch.is_complete : missingLocal.length > 0;
+                    if (!isIncomplete) {
+                      return (
+                        <div className="bg-[#EAF1EC] border border-[#8FB299] px-3 py-2 text-[11px] text-[#1E462B]">
+                          <strong>Architectural structure captured:</strong>{' '}
+                          {visionResult.analysis.walls?.length || 0} wall(s),{' '}
+                          {visionResult.analysis.doors?.length || 0} door(s),{' '}
+                          {visionResult.analysis.windows?.length || 0} window(s),{' '}
+                          {visionResult.analysis.ceiling?.length || 0} ceiling feature(s)
+                          {visionResult.analysis.camera_viewpoint
+                            ? ` · viewpoint: ${visionResult.analysis.camera_viewpoint}`
+                            : ''}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="bg-[#F6F1E4] border border-[#C9B37D] px-3 py-2 text-[11px] text-[#5E4713] space-y-1">
+                        <p>
+                          <strong>Architectural analysis incomplete:</strong> Missing{' '}
+                          {missing.map((m) => m.replace('_', ' ')).join(', ')}. Unconfirmed
+                          structures are not fabricated — verify the room photo before redesigning.
+                        </p>
+                      </div>
+                    );
+                  })()}
+
+                  {visionResult.analysis.furniture?.length > 0 && (
+                    <div className="bg-[#F5F4F2] border border-[#C7C5C0] p-3 space-y-2 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#5B5A57]">
+                          Detected Furniture Inventory ({visionResult.analysis.furniture.length} individual item(s))
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.entries(visionResult.analysis.furniture_counts || {}).map(
+                            ([ftype, count]) => (
+                              <span
+                                key={ftype}
+                                className="px-2 py-0.5 bg-[#E1E0DD] border border-[#C7C5C0] font-mono text-[10px] text-[#242423]"
+                              >
+                                {count} {ftype}
+                              </span>
+                            )
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {visionResult.analysis.furniture.map((item, idx) => (
+                          <div
+                            key={item.element_id || `${item.name}-${idx}`}
+                            className="bg-white border border-[#D4D2CD] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate text-[#242423]">
+                              <strong className="font-mono text-[10px] mr-1">
+                                {item.element_id || `#${idx + 1}`}
+                              </strong>
+                              {item.name}
+                              {item.position ? ` · ${item.position}` : ''}
+                            </span>
+                            <span className="text-[9px] uppercase tracking-wider text-[#706F6C] shrink-0">
+                              {item.confidence}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {visionResult.analysis.color_palette_observed?.length > 0 && (
                     <div>
@@ -2214,6 +2344,9 @@ export default function StudioPage({ onStepChange }) {
                 <span>{t('studio.redesign.subtleHint')}</span>
                 <span>{t('studio.redesign.fullHint')}</span>
               </div>
+              <p className="text-[10px] text-[#6E6D6A] mt-1 leading-snug">
+                Prompt-level restyling preference only — Cloudflare FLUX.2 [klein] 4B has no native denoising strength control.
+              </p>
             </div>
 
             <div>
@@ -2255,9 +2388,48 @@ export default function StudioPage({ onStepChange }) {
               </label>
             )}
 
+            {isBudgetBlocked && (
+              <div className="bg-[#FDF1F1] border border-[#D8A3A3] p-3 text-xs text-[#7F1D1D] space-y-2">
+                <p className="font-bold uppercase tracking-wider text-[10px]">
+                  Insufficient Budget — Redesign Blocked
+                </p>
+                <p>
+                  Estimated minimum ({formatINR(budgetEvaluation.total_estimated_cost_inr)}) exceeds
+                  your budget ({formatINR(budgetEvaluation.user_budget_inr)}) by{' '}
+                  <strong>{formatINR(Math.abs(budgetEvaluation.remaining_budget_inr))}</strong>.
+                  Adjust your budget or scope in Step 04 before generating.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => switchStep('budget')}
+                  className="underline underline-offset-2 font-semibold cursor-pointer"
+                >
+                  Open Step 04: INR Budget →
+                </button>
+              </div>
+            )}
+
+            {visionResult?.analysis &&
+              ((visionResult.architecture_check && !visionResult.architecture_check.is_complete) ||
+                (!visionResult.analysis.walls?.length ||
+                  !visionResult.analysis.ceiling?.length ||
+                  !visionResult.analysis.camera_viewpoint)) && (
+                <div className="bg-[#F6F1E4] border border-[#C9B37D] p-3 text-[11px] text-[#5E4713]">
+                  <strong>Architectural details incomplete:</strong> Missing key Vision fields (
+                  {[
+                    !visionResult.analysis.walls?.length && 'walls',
+                    !visionResult.analysis.ceiling?.length && 'ceiling',
+                    !visionResult.analysis.camera_viewpoint && 'camera viewpoint',
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                  ). Unconfirmed elements are not fabricated; inspect the generated room carefully.
+                </div>
+              )}
+
             <button
               type="submit"
-              disabled={generatingImg || !selectedImage}
+              disabled={generatingImg || !selectedImage || isBudgetBlocked}
               className="w-full bg-[#343434] hover:bg-[#222221] disabled:opacity-50 text-white text-xs uppercase tracking-[0.12em] py-3.5 px-5 flex items-center justify-center gap-2 cursor-pointer"
             >
               {generatingImg ? (
@@ -2380,12 +2552,6 @@ export default function StudioPage({ onStepChange }) {
                   />
                 )}
 
-                {generatedResult.cost_disclaimer && (
-                  <div className="bg-[#F6F1E4] border border-[#C9B37D] p-3 text-[11px] text-[#5E4713]">
-                    <strong>{t('studio.redesign.costDisclaimer')}</strong> {generatedResult.cost_disclaimer}
-                  </div>
-                )}
-
                 {generatedResult.prompt_used && (
                   <div className="bg-[#F5F4F2] border border-[#D4D2CD] p-3 text-xs text-[#5B5A57]">
                     <span className="font-semibold uppercase tracking-wider text-[10px] text-[#706F6C] block mb-1">
@@ -2430,6 +2596,7 @@ export default function StudioPage({ onStepChange }) {
                                 {translateStyle(variant._style || designStyle)}
                               </p>
                               <p className="text-[9px] text-[#706F6C] truncate">
+                                {variant.budget_inr ? `${formatINR(variant.budget_inr)} · ` : ''}
                                 {variant.budget_tier
                                   ? translateBudgetTier(variant.budget_tier)
                                   : t('studio.redesign.savedLabel')}

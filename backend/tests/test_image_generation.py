@@ -250,3 +250,62 @@ def test_cloudflare_auth_failure_handled(client, auth_headers, monkeypatch):
     assert resp.status_code == 502
     assert resp.json()["error"]["code"] == "CLOUDFLARE_AUTH_FAILED"
     assert "cf_bad_token" not in resp.text
+
+
+def test_identical_redesign_request_returns_cached_image(client, auth_headers, monkeypatch):
+    monkeypatch.setenv("IMAGE_GEN_PROVIDER", "cloudflare")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", FAKE_CF_ACCOUNT_ID)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf_secret_test")
+    get_settings.cache_clear()
+
+    calls = {"count": 0}
+
+    def _make_client(timeout=None):
+        calls["count"] += 1
+        png = make_test_image_bytes("PNG", size=(512, 512), color=(100 + calls["count"] * 20, 120, 140))
+        resp = httpx.Response(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            json={"success": True, "errors": [], "result": {"image": base64.b64encode(png).decode("ascii")}},
+        )
+        return _MockAsyncClient(resp, {})
+
+    monkeypatch.setattr(img_gen_module.httpx, "AsyncClient", _make_client)
+
+    image_id = _upload_image(client, auth_headers)
+    req_body = {
+        "image_id": image_id,
+        "design_style": "Modern",
+        "room_type": "bedroom",
+        "dimensions": {"length": 12, "width": 10, "height": 9, "unit": "ft"},
+        "budget_inr": 60000,
+    }
+
+    r1 = client.post("/api/design/generate-image", json=req_body, headers=auth_headers)
+    assert r1.status_code == 201, r1.text
+    b1 = r1.json()
+    assert b1["cache_hit"] is False
+    assert calls["count"] == 1
+
+    # 2nd click with IDENTICAL inputs -> exact same image, Cloudflare NOT called again!
+    r2 = client.post("/api/design/generate-image", json=req_body, headers=auth_headers)
+    assert r2.status_code == 201, r2.text
+    b2 = r2.json()
+    assert b2["cache_hit"] is True
+    assert b2["generated_filename"] == b1["generated_filename"]
+    assert b2["generated_image_url"] == b1["generated_image_url"]
+    assert calls["count"] == 1
+
+    # Changing budget OR setting force_regenerate=True -> generates fresh image
+    r3 = client.post("/api/design/generate-image", json={**req_body, "budget_inr": 100000}, headers=auth_headers)
+    assert r3.status_code == 201, r3.text
+    assert r3.json()["cache_hit"] is False
+    assert r3.json()["generated_filename"] != b1["generated_filename"]
+    assert calls["count"] == 2
+
+    r4 = client.post("/api/design/generate-image", json={**req_body, "force_regenerate": True}, headers=auth_headers)
+    assert r4.status_code == 201, r4.text
+    assert r4.json()["cache_hit"] is False
+    assert r4.json()["generated_filename"] != b1["generated_filename"]
+    assert calls["count"] == 3
+
