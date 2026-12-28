@@ -4,6 +4,7 @@ import { FolderKanban, Menu, Search, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import LanguageSwitcher from './LanguageSwitcher';
+import RateLimitNoticeModal from './RateLimitNoticeModal';
 
 const NAV_LINKS = [
   { to: '/', labelKey: 'nav.home', end: true },
@@ -128,6 +129,9 @@ export default function Layout({ children }) {
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col">{children}</main>
+
+      {/* One-time-per-session rate-limit notice modal */}
+      <RateLimitNoticeModal />
     </div>
   );
 }
