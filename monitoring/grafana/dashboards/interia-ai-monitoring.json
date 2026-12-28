@@ -28,10 +28,28 @@
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
-        "defaults": { "color": { "mode": "thresholds" }, "decimals": 0, "unit": "short" },
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 20 }, { "color": "red", "value": 30 }] },
+          "unit": "short"
+        },
         "overrides": []
       },
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "id": 18,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "values": false } },
+      "targets": [{ "expr": "interia_active_users or vector(0)", "refId": "A" }],
+      "title": "Live Active Users",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "thresholds" }, "decimals": 0, "unit": "short" },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
       "id": 1,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "values": false } },
       "targets": [{ "expr": "sum(interia_http_requests_total) or vector(0)", "refId": "A" }],
@@ -49,7 +67,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
       "id": 2,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "values": false } },
       "targets": [{ "expr": "(sum(rate(interia_http_requests_total{status=~\"4..|5..\"}[5m])) / sum(rate(interia_http_requests_total[5m]))) * 100 or vector(0)", "refId": "A" }],
@@ -62,7 +80,7 @@
         "defaults": { "color": { "mode": "thresholds" }, "decimals": 2, "unit": "s" },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "gridPos": { "h": 4, "w": 3, "x": 12, "y": 1 },
       "id": 3,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "values": false } },
       "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(interia_http_request_duration_seconds_bucket[5m])) by (le)) or vector(0)", "refId": "A" }],
@@ -80,7 +98,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "gridPos": { "h": 4, "w": 3, "x": 15, "y": 1 },
       "id": 4,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "values": false } },
       "targets": [{ "expr": "interia_cpu_percent or (rate(process_cpu_seconds_total[1m]) * 100)", "refId": "A" }],
@@ -93,7 +111,7 @@
         "defaults": { "color": { "mode": "thresholds" }, "decimals": 1, "unit": "bytes" },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "gridPos": { "h": 4, "w": 3, "x": 18, "y": 1 },
       "id": 5,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "values": false } },
       "targets": [{ "expr": "interia_memory_bytes or process_resident_memory_bytes", "refId": "A" }],
@@ -106,7 +124,7 @@
         "defaults": { "color": { "mode": "thresholds" }, "decimals": 5, "unit": "currencyUSD" },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "gridPos": { "h": 4, "w": 3, "x": 21, "y": 1 },
       "id": 6,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "values": false } },
       "targets": [{ "expr": "sum(interia_llm_cost_usd_total) or vector(0)", "refId": "A" }],
@@ -251,6 +269,15 @@
       "id": 17,
       "targets": [{ "expr": "sum(interia_llm_cost_usd_total) by (provider, model)", "legendFormat": "{{provider}} / {{model}}", "refId": "A" }],
       "title": "Cumulative Estimated LLM Cost (USD)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "decimals": 0, "min": 0, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 39 },
+      "id": 19,
+      "targets": [{ "expr": "interia_active_users or vector(0)", "legendFormat": "Active Browser Tabs", "refId": "A" }],
+      "title": "Live Active Users Over Time",
       "type": "timeseries"
     }
   ],

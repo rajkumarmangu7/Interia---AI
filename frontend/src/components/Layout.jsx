@@ -4,6 +4,7 @@ import { FolderKanban, Menu, Search, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import LanguageSwitcher from './LanguageSwitcher';
+import LiveUsersBadge from './LiveUsersBadge';
 import RateLimitNoticeModal from './RateLimitNoticeModal';
 
 const NAV_LINKS = [
@@ -56,6 +57,7 @@ export default function Layout({ children }) {
 
         {/* Right Utility Icons */}
         <div className="flex items-center gap-3 sm:gap-4">
+          <LiveUsersBadge />
           <LanguageSwitcher variant="header" />
 
           <button

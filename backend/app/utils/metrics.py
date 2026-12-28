@@ -53,6 +53,11 @@ HTTP_REQUESTS_IN_PROGRESS = Gauge(
     "Number of HTTP API requests currently in progress.",
 )
 
+ACTIVE_USERS = Gauge(
+    "interia_active_users",
+    "Real-time active browser sessions seen within the last 45 seconds.",
+)
+
 
 # ---------------------------------------------------------------------------
 # Process Resource Metrics (CPU & Memory — cross-platform Windows + Linux)

@@ -18,6 +18,7 @@ from app.routes import (
     auth,
     designs,
     image_generation,
+    presence,
     pricing,
     recommendations,
     room_analysis,
@@ -86,7 +87,7 @@ def create_app() -> FastAPI:
     # Prometheus HTTP metrics middleware (tracks requests, response time, error rate)
     @application.middleware("http")
     async def prometheus_metrics_middleware(request: Request, call_next):
-        if request.url.path == "/metrics":
+        if request.url.path == "/metrics" or request.url.path.startswith(f"{app_settings.api_prefix}/presence/"):
             return await call_next(request)
         method = request.method
         start = time.perf_counter()
@@ -174,6 +175,7 @@ def create_app() -> FastAPI:
     application.include_router(similarity.router, prefix=prefix)
     application.include_router(image_generation.router, prefix=prefix)
     application.include_router(designs.router, prefix=prefix)
+    application.include_router(presence.router, prefix=prefix)
 
     # Serve uploaded, generated, and reference images over /media/*
     application.mount(
@@ -219,6 +221,7 @@ def create_app() -> FastAPI:
                     content={"error": {"code": "UNAUTHORIZED", "message": "Invalid metrics token."}},
                 )
         update_process_metrics()
+        presence.refresh_active_users_gauge()
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     return application

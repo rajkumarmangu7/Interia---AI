@@ -76,3 +76,36 @@ def test_estimate_llm_cost_usd() -> None:
     # (1000 * 0.15 + 500 * 0.60) / 1_000_000 = 0.00045
     assert round(cost, 6) == 0.00045
     assert estimate_llm_cost_usd("unknown-model", 1000, 1000) == 0.0
+
+
+def test_presence_tracking_and_prometheus_gauge(client: TestClient) -> None:
+    from app.routes.presence import reset_presence_state_for_tests
+
+    reset_presence_state_for_tests()
+
+    r1 = client.post("/api/presence/ping", json={"client_id": "client-alpha-123"})
+    assert r1.status_code == 200
+    assert r1.json()["active_users"] == 1
+
+    r2 = client.post("/api/presence/ping", json={"client_id": "client-bravo-456"})
+    assert r2.status_code == 200
+    assert r2.json()["active_users"] == 2
+
+    # Same client refreshing updates TTL without double-counting.
+    r3 = client.post("/api/presence/ping", json={"client_id": "client-alpha-123"})
+    assert r3.status_code == 200
+    assert r3.json()["active_users"] == 2
+
+    rc = client.get("/api/presence/count")
+    assert rc.status_code == 200
+    assert rc.json()["active_users"] == 2
+
+    metrics_text = client.get("/metrics").text
+    assert "interia_active_users 2.0" in metrics_text
+
+    rl = client.post("/api/presence/leave", json={"client_id": "client-alpha-123"})
+    assert rl.status_code == 204
+    assert client.get("/api/presence/count").json()["active_users"] == 1
+    assert "interia_active_users 1.0" in client.get("/metrics").text
+
+    reset_presence_state_for_tests()
