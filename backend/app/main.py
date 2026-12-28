@@ -1,13 +1,16 @@
 """FastAPI application factory and entrypoint for Interia backend."""
 
+import secrets
+import time
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.config.settings import get_settings
 from app.database.mongodb import mongo_manager
@@ -25,6 +28,12 @@ from app.routes import (
 from app.utils.exceptions import InteriaException
 from app.utils.file_handler import ensure_storage_directories
 from app.utils.logger import get_logger, setup_logging
+from app.utils.metrics import (
+    HTTP_REQUEST_DURATION_SECONDS,
+    HTTP_REQUESTS_IN_PROGRESS,
+    HTTP_REQUESTS_TOTAL,
+    update_process_metrics,
+)
 
 settings = get_settings()
 setup_logging(settings.log_level)
@@ -73,6 +82,39 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Prometheus HTTP metrics middleware (tracks requests, response time, error rate)
+    @application.middleware("http")
+    async def prometheus_metrics_middleware(request: Request, call_next):
+        if request.url.path == "/metrics":
+            return await call_next(request)
+        method = request.method
+        start = time.perf_counter()
+        HTTP_REQUESTS_IN_PROGRESS.inc()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            duration = time.perf_counter() - start
+            route = request.scope.get("route")
+            path_label = getattr(route, "path", None) or request.url.path
+            # Collapse unmatched paths to avoid high-cardinality metric labels
+            if route is None and path_label.startswith("/media/"):
+                path_label = "/media/*"
+            elif route is None and status_code == 404:
+                path_label = "/unmatched"
+            HTTP_REQUESTS_TOTAL.labels(
+                method=method,
+                path=path_label,
+                status=str(status_code),
+            ).inc()
+            HTTP_REQUEST_DURATION_SECONDS.labels(
+                method=method,
+                path=path_label,
+            ).observe(duration)
+            HTTP_REQUESTS_IN_PROGRESS.dec()
 
     # Exception handlers with clean JSON structure (never leaks secrets or stack traces)
     @application.exception_handler(InteriaException)
@@ -164,6 +206,20 @@ def create_app() -> FastAPI:
             "image_gen_provider": app_settings.image_gen_provider,
             "image_gen_configured": image_generation.image_generation_service.get_status().configured,
         }
+
+    @application.get("/metrics", tags=["Monitoring"], include_in_schema=False)
+    def prometheus_metrics(request: Request) -> Response:
+        configured_token = (app_settings.metrics_auth_token or "").strip()
+        if configured_token:
+            auth_header = request.headers.get("Authorization", "")
+            expected = f"Bearer {configured_token}"
+            if not secrets.compare_digest(auth_header, expected):
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"error": {"code": "UNAUTHORIZED", "message": "Invalid metrics token."}},
+                )
+        update_process_metrics()
+        return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     return application
 

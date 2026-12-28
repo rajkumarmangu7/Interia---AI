@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: interia-backend
+    metrics_path: /metrics
+    static_configs:
+      # When running Prometheus in Docker against a local FastAPI backend on port 8000:
+      - targets: ["host.docker.internal:8000"]
+      # If running Prometheus directly on Windows (outside Docker), switch to:
+      # - targets: ["localhost:8000"]

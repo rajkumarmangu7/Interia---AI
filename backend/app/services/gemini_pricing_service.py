@@ -36,6 +36,7 @@ from app.schemas.pricing_schema import (
 )
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.logger import get_logger
+from app.utils.metrics import record_llm_usage
 from app.utils.tls import inject_system_truststore
 
 logger = get_logger(__name__)
@@ -274,6 +275,7 @@ class GeminiPricingService:
             city_clean,
             len(request.categories),
         )
+        gem_start = time.perf_counter()
         try:
             response = client.models.generate_content(
                 model=model,
@@ -283,13 +285,19 @@ class GeminiPricingService:
         except Exception as exc:
             err_msg = _redact_secret(str(exc), settings.gemini_api_key)
             err_lower = err_msg.lower()
-            logger.error("Gemini API error (model=%s type=%s): %s", model, type(exc).__name__, err_msg[:400])
+            status_label = "error"
             if "api key" in err_lower or "unauthenticated" in err_lower or "401" in err_lower or "403" in err_lower:
+                status_label = "auth_error"
+            elif "429" in err_lower or "quota" in err_lower or "resource_exhausted" in err_lower:
+                status_label = "rate_limited"
+            record_llm_usage("gemini", model, "pricing_research", status_label, time.perf_counter() - gem_start)
+            logger.error("Gemini API error (model=%s type=%s): %s", model, type(exc).__name__, err_msg[:400])
+            if status_label == "auth_error":
                 raise ExternalServiceError(
                     "Gemini API authentication failed. Verify GEMINI_API_KEY in backend/.env.",
                     error_code="GEMINI_AUTH_FAILED",
                 ) from exc
-            if "429" in err_lower or "quota" in err_lower or "resource_exhausted" in err_lower:
+            if status_label == "rate_limited":
                 raise ExternalServiceError(
                     "Gemini API quota or rate limit exceeded. Please retry later.",
                     status_code=429,
@@ -299,6 +307,17 @@ class GeminiPricingService:
                 "Gemini price research service returned an error.",
                 error_code="GEMINI_API_ERROR",
             ) from exc
+
+        gem_usage = getattr(response, "usage_metadata", None)
+        record_llm_usage(
+            provider="gemini",
+            model=model,
+            operation="pricing_research",
+            status="success",
+            duration_seconds=time.perf_counter() - gem_start,
+            prompt_tokens=getattr(gem_usage, "prompt_token_count", 0) or 0,
+            completion_tokens=getattr(gem_usage, "candidates_token_count", 0) or 0,
+        )
 
         raw_text = getattr(response, "text", None) or ""
         try:

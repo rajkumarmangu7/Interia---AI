@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     debug: bool = True
     api_prefix: str = "/api"
     log_level: str = "INFO"
+    # Optional bearer token to protect GET /metrics in production (empty = open for local scraping)
+    metrics_auth_token: str = ""
 
     # CORS
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"

@@ -1,0 +1,15 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: interia-render-production
+    metrics_path: /metrics
+    scheme: https
+    # Set METRICS_AUTH_TOKEN in Render env vars and save the same token in monitoring/metrics_token.txt
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics_token.txt
+    static_configs:
+      # Replace with your deployed Render backend hostname (without https://)
+      - targets: ["interia-api.onrender.com"]

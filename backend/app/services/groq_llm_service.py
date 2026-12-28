@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from typing import Any, Dict, Optional
 
 from groq import (
@@ -31,6 +32,7 @@ from app.services.gemini_pricing_service import gemini_pricing_service
 from app.services.product_catalog_service import get_verified_products_by_category
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.logger import get_logger
+from app.utils.metrics import record_llm_usage
 from app.utils.tls import inject_system_truststore
 
 logger = get_logger(__name__)
@@ -261,6 +263,7 @@ class GroqLLMService:
             payload.room_type,
             payload.design_style,
         )
+        llm_start = time.perf_counter()
         try:
             completion = client.chat.completions.create(
                 model=model,
@@ -272,12 +275,14 @@ class GroqLLMService:
                 ],
             )
         except AuthenticationError as exc:
+            record_llm_usage("groq", model, "recommendations", "auth_error", time.perf_counter() - llm_start)
             logger.error("Groq LLM authentication failed: %s", exc)
             raise ExternalServiceError(
                 "Groq API authentication failed. Verify GROQ_API_KEY.",
                 error_code="GROQ_AUTH_FAILED",
             ) from exc
         except RateLimitError as exc:
+            record_llm_usage("groq", model, "recommendations", "rate_limited", time.perf_counter() - llm_start)
             logger.warning("Groq LLM rate limit hit: %s", exc)
             raise ExternalServiceError(
                 "Groq LLM rate limit exceeded. Please retry shortly.",
@@ -285,6 +290,7 @@ class GroqLLMService:
                 error_code="GROQ_RATE_LIMITED",
             ) from exc
         except GroqNotFoundError as exc:
+            record_llm_usage("groq", model, "recommendations", "model_not_found", time.perf_counter() - llm_start)
             logger.error(
                 "Groq LLM model not found or inaccessible (status=%s model=%s): %s",
                 getattr(exc, "status_code", None),
@@ -296,6 +302,7 @@ class GroqLLMService:
                 error_code="GROQ_MODEL_NOT_FOUND",
             ) from exc
         except GroqBadRequestError as exc:
+            record_llm_usage("groq", model, "recommendations", "bad_request", time.perf_counter() - llm_start)
             logger.error(
                 "Groq LLM bad request (status=%s model=%s): %s",
                 getattr(exc, "status_code", None),
@@ -307,12 +314,14 @@ class GroqLLMService:
                 error_code="GROQ_BAD_REQUEST",
             ) from exc
         except (APITimeoutError, APIConnectionError) as exc:
+            record_llm_usage("groq", model, "recommendations", "connection_error", time.perf_counter() - llm_start)
             logger.error("Groq LLM connectivity error (model=%s type=%s): %s", model, type(exc).__name__, exc)
             raise ExternalServiceError(
                 "Unable to reach Groq LLM API. Please try again later.",
                 error_code="GROQ_CONNECTION_ERROR",
             ) from exc
         except APIError as exc:
+            record_llm_usage("groq", model, "recommendations", "api_error", time.perf_counter() - llm_start)
             logger.error(
                 "Groq LLM API error (status=%s model=%s type=%s): %s",
                 getattr(exc, "status_code", None),
@@ -324,6 +333,17 @@ class GroqLLMService:
                 "Groq LLM service returned an error.",
                 error_code="GROQ_API_ERROR",
             ) from exc
+
+        usage = getattr(completion, "usage", None)
+        record_llm_usage(
+            provider="groq",
+            model=model,
+            operation="recommendations",
+            status="success",
+            duration_seconds=time.perf_counter() - llm_start,
+            prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+            completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+        )
 
         content = completion.choices[0].message.content or ""
         try:

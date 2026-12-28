@@ -32,6 +32,7 @@ from app.schemas.analysis_schema import (
 from app.utils.exceptions import ExternalServiceError, ServiceUnavailableError
 from app.utils.file_handler import image_file_to_data_url
 from app.utils.logger import get_logger
+from app.utils.metrics import record_llm_usage
 from app.utils.tls import inject_system_truststore as _inject_system_truststore
 
 logger = get_logger(__name__)
@@ -255,6 +256,7 @@ class GroqVisionService:
             image_path.name,
         )
         completion = None
+        stage1_start = time.perf_counter()
         for attempt in range(2):
             try:
                 completion = client.chat.completions.create(
@@ -274,8 +276,19 @@ class GroqVisionService:
                     ],
                 )
                 self._rate_limited_until = 0.0
+                usage = getattr(completion, "usage", None)
+                record_llm_usage(
+                    provider="groq",
+                    model=model,
+                    operation="room_analysis_stage1",
+                    status="success",
+                    duration_seconds=time.perf_counter() - stage1_start,
+                    prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                    completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+                )
                 break
             except AuthenticationError as exc:
+                record_llm_usage("groq", model, "room_analysis_stage1", "auth_error", time.perf_counter() - stage1_start)
                 status_code, err_code, err_msg = _extract_provider_error_summary(exc)
                 logger.error(
                     "Groq Vision authentication failed (status=%s code=%s model=%s): %s",
@@ -299,6 +312,7 @@ class GroqVisionService:
                     time.sleep(retry_after + 0.25)
                     continue
                 wait_seconds = self._record_rate_limit(retry_after)
+                record_llm_usage("groq", model, "room_analysis_stage1", "rate_limited", time.perf_counter() - stage1_start)
                 logger.warning(
                     "Groq Vision rate limit hit (status=%s code=%s model=%s retry_after=%s): %s",
                     status_code,
@@ -323,6 +337,7 @@ class GroqVisionService:
                     details={"retry_after_seconds": wait_seconds},
                 ) from exc
             except GroqNotFoundError as exc:
+                record_llm_usage("groq", model, "room_analysis_stage1", "model_not_found", time.perf_counter() - stage1_start)
                 status_code, err_code, err_msg = _extract_provider_error_summary(exc)
                 logger.error(
                     "Groq Vision model not found or inaccessible (status=%s code=%s model=%s): %s",
@@ -336,6 +351,7 @@ class GroqVisionService:
                     error_code="GROQ_MODEL_NOT_FOUND",
                 ) from exc
             except GroqBadRequestError as exc:
+                record_llm_usage("groq", model, "room_analysis_stage1", "bad_request", time.perf_counter() - stage1_start)
                 status_code, err_code, err_msg = _extract_provider_error_summary(exc)
                 logger.error(
                     "Groq Vision bad request (status=%s code=%s model=%s): %s",
@@ -349,12 +365,14 @@ class GroqVisionService:
                     error_code="GROQ_BAD_REQUEST",
                 ) from exc
             except (APITimeoutError, APIConnectionError) as exc:
+                record_llm_usage("groq", model, "room_analysis_stage1", "connection_error", time.perf_counter() - stage1_start)
                 logger.error("Groq Vision connectivity error (model=%s type=%s): %s", model, type(exc).__name__, exc)
                 raise ExternalServiceError(
                     "Unable to reach Groq Vision API. Please try again later.",
                     error_code="GROQ_CONNECTION_ERROR",
                 ) from exc
             except APIError as exc:
+                record_llm_usage("groq", model, "room_analysis_stage1", "api_error", time.perf_counter() - stage1_start)
                 status_code, err_code, err_msg = _extract_provider_error_summary(exc)
                 logger.error(
                     "Groq Vision API error (status=%s code=%s model=%s type=%s): %s",
@@ -459,6 +477,7 @@ class GroqVisionService:
             "List EVERY movable furniture item separately (do NOT omit desks, chairs, beds, wardrobes, tables, TVs) "
             "and verify whether each Stage 1 window_* is truly an exterior window or a wall mirror/glass panel/uncertain."
         )
+        stage2_start = time.perf_counter()
         try:
             logger.info("Calling Groq Vision Stage 2 (furniture + mirror audit) max_tokens=%d", max_tokens)
             s2 = client.chat.completions.create(
@@ -477,13 +496,25 @@ class GroqVisionService:
                     },
                 ],
             )
+            s2_usage = getattr(s2, "usage", None)
+            record_llm_usage(
+                provider="groq",
+                model=model,
+                operation="room_analysis_stage2",
+                status="success",
+                duration_seconds=time.perf_counter() - stage2_start,
+                prompt_tokens=getattr(s2_usage, "prompt_tokens", 0) or 0,
+                completion_tokens=getattr(s2_usage, "completion_tokens", 0) or 0,
+            )
             s2_raw = _extract_json_object(s2.choices[0].message.content or "{}")
         except RateLimitError as exc:
+            record_llm_usage("groq", model, "room_analysis_stage2", "rate_limited", time.perf_counter() - stage2_start)
             self._record_rate_limit(_extract_retry_after_seconds(exc))
             logger.warning("Groq Vision Stage 2 deferred (OTPM rate limit); preserving Stage 1 result.")
             analysis.uncertainties.append("Stage 2 furniture/mirror audit deferred (Groq OTPM rate limit).")
             return
         except Exception as exc:
+            record_llm_usage("groq", model, "room_analysis_stage2", "error", time.perf_counter() - stage2_start)
             logger.warning("Groq Vision Stage 2 skipped safely (%s); preserving Stage 1 result.", type(exc).__name__)
             return
 
@@ -592,6 +623,7 @@ class GroqVisionService:
             if additional_context:
                 full_prompt += f"Additional context: {additional_context.strip()}\n"
 
+            gem_start = time.perf_counter()
             resp = client.models.generate_content(
                 model=settings.gemini_model,
                 contents=[
@@ -603,6 +635,16 @@ class GroqVisionService:
                     max_output_tokens=3072,
                     response_mime_type="application/json",
                 ),
+            )
+            gem_usage = getattr(resp, "usage_metadata", None)
+            record_llm_usage(
+                provider="gemini",
+                model=settings.gemini_model,
+                operation="room_analysis_fallback",
+                status="success",
+                duration_seconds=time.perf_counter() - gem_start,
+                prompt_tokens=getattr(gem_usage, "prompt_token_count", 0) or 0,
+                completion_tokens=getattr(gem_usage, "candidates_token_count", 0) or 0,
             )
             parsed = _extract_json_object(resp.text or "")
             raw_canon = parsed.get("room_type_canonical")

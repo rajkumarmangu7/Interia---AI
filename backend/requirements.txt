@@ -33,5 +33,9 @@ torch>=2.5.0
 transformers>=4.46.0
 faiss-cpu>=1.9.0
 
+# Monitoring & Metrics (Prometheus / Grafana)
+prometheus-client>=0.21.0,<1.0.0
+psutil>=6.0.0,<8.0.0
+
 # Testing
 pytest>=8.3.0

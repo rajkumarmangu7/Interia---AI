@@ -1,6 +1,7 @@
 """FAISS similarity index backed by CLIP embeddings for interior reference images."""
 
 import json
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -16,6 +17,7 @@ from app.schemas.similarity_schema import (
 from app.services.clip_service import CLIPService, clip_service
 from app.utils.file_handler import ALLOWED_EXTENSIONS, build_media_url, ensure_storage_directories
 from app.utils.logger import get_logger
+from app.utils.metrics import record_retrieval_metrics
 
 logger = get_logger(__name__)
 
@@ -196,8 +198,15 @@ class FAISSService:
         room_type_filter: Optional[str] = None,
     ) -> SimilaritySearchResponse:
         """Search indexed interior reference images using CLIP embeddings + FAISS."""
+        search_start = time.perf_counter()
         index, manifest = self._ensure_index_ready()
         if index is None or not manifest:
+            record_retrieval_metrics(
+                duration_seconds=time.perf_counter() - search_start,
+                status="empty",
+                result_count=0,
+                total_indexed=0,
+            )
             return SimilaritySearchResponse(
                 query_image_id=query_image_id,
                 clip_model=self._embedder.model_name,
@@ -209,13 +218,22 @@ class FAISSService:
                 ),
             )
 
-        query_vector = self._embedder.embed_image(query_image_path).astype(np.float32)
-        if query_vector.ndim == 1:
-            query_vector = query_vector.reshape(1, -1)
-        faiss.normalize_L2(query_vector)
+        try:
+            query_vector = self._embedder.embed_image(query_image_path).astype(np.float32)
+            if query_vector.ndim == 1:
+                query_vector = query_vector.reshape(1, -1)
+            faiss.normalize_L2(query_vector)
 
-        search_k = min(len(manifest), max(top_k, len(manifest) if (style_filter or room_type_filter) else top_k))
-        scores, indices = index.search(query_vector, search_k)
+            search_k = min(len(manifest), max(top_k, len(manifest) if (style_filter or room_type_filter) else top_k))
+            scores, indices = index.search(query_vector, search_k)
+        except Exception:
+            record_retrieval_metrics(
+                duration_seconds=time.perf_counter() - search_start,
+                status="error",
+                result_count=0,
+                total_indexed=len(manifest),
+            )
+            raise
 
         style_norm = style_filter.strip().lower() if style_filter else None
         room_norm = room_type_filter.strip().lower() if room_type_filter else None
@@ -252,6 +270,13 @@ class FAISSService:
             if len(results) >= top_k:
                 break
 
+        record_retrieval_metrics(
+            duration_seconds=time.perf_counter() - search_start,
+            status="hit" if results else "empty",
+            result_count=len(results),
+            top_score=results[0].similarity_score if results else None,
+            total_indexed=len(manifest),
+        )
         return SimilaritySearchResponse(
             query_image_id=query_image_id,
             clip_model=self._embedder.model_name,
